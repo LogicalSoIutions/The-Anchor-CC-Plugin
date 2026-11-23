@@ -1,6 +1,15 @@
 # The Anchor
 
-RuneLite Plugin Hub project for The Anchor clan.
+Clan dashboard, event evidence capture, loot submissions, and personal-best sync for The Anchor in RuneLite.
+
+[![Total Installs](https://img.shields.io/endpoint?url=https://api.runelite.net/pluginhub/shields/installs/plugin/the-anchor-cc)](https://runelite.net/plugin-hub/show/the-anchor-cc)
+[![Plugin Rank](https://img.shields.io/endpoint?url=https://api.runelite.net/pluginhub/shields/rank/plugin/the-anchor-cc)](https://runelite.net/plugin-hub/show/the-anchor-cc)
+[![Discord Support](https://img.shields.io/badge/Discord-Plugin%20Support-5865F2?logo=discord&logoColor=white)](https://discord.gg/XGwSWp2WtB)
+
+## Installation
+
+Open RuneLite's **Plugin Hub**, search for **The Anchor**, and install the plugin.
+You can also view its [Plugin Hub listing](https://runelite.net/plugin-hub/show/the-anchor-cc).
 
 ## Features
 
@@ -50,3 +59,8 @@ Evidence, caches, and the optional API debug journal are stored under `.runelite
 ### UI attribution
 
 The sidebar visual components adapt the Reval Clan plugin by Lightroom, under the BSD 2-Clause license. See [LICENSES/reval-clan-LICENSE.txt](LICENSES/reval-clan-LICENSE.txt).
+
+## Support
+
+Need help, found a bug, or have a feature request? Join the [plugin support Discord](https://discord.gg/XGwSWp2WtB).
+Use **bug-reports**, **feature-requests**, or **support-tickets**, and select your plugin from the dropdown when submitting. Include any relevant details or screenshots.
