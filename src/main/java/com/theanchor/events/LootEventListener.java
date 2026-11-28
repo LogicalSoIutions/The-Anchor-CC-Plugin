@@ -72,7 +72,7 @@ public class LootEventListener
 			item.quantity = stack.getQuantity(); item.unitGeValue = itemManager.getItemPrice(stack.getId());
 			item.totalGeValue = item.unitGeValue * item.quantity; item.tradeable = composition.isTradeable(); item.stackable = composition.isStackable();
 			allItems.add(item);
-			if (LootEligibility.shouldCapture(item, rules.current())) eligible.add(item);
+			if (LootEligibility.shouldCapture(item, sourceName, rules.current())) eligible.add(item);
 		}
 		List<AnchorModels.Item> bingoItems = bingo.matchingItems(sourceId, sourceName, allItems);
 		if (eligible.isEmpty() && bingoItems.isEmpty()) return;
@@ -93,10 +93,9 @@ public class LootEventListener
 		boolean individualAward = items.stream().anyMatch(item ->
 			PartyTracker.isIndividualRaidReward(source.name, item.name));
 		if (individualAward) details.put("individualAward", true);
-		// Only ordinary loot at the clan's value threshold is eligible for automatic
-		// submission; EventPipeline additionally requires the encounter to be solo.
+		// EventPipeline also requires a confirmed solo encounter for automatic loot submission.
 		if (individualAward
-			|| items.stream().anyMatch(item -> LootEligibility.isAlwaysSubmit(item.name))
+			|| items.stream().anyMatch(item -> LootEligibility.isAlwaysSubmit(item, source.name))
 			|| items.stream().anyMatch(item -> LootEligibility.meetsMinimumValue(item, rules.current())))
 			details.put("autoSubmit", true);
 		pipeline.capture(type, key, source, items, details, true);
