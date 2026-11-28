@@ -4,7 +4,9 @@ import com.theanchor.model.AnchorModels;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Pattern;
+import net.runelite.api.gameval.ItemID;
 
 /** Selects loot worth submitting without assigning or estimating points. */
 public final class LootEligibility
@@ -24,7 +26,6 @@ public final class LootEligibility
 		Pattern.compile("kodai insignia", Pattern.CASE_INSENSITIVE),
 		Pattern.compile("twisted kit", Pattern.CASE_INSENSITIVE),
 		Pattern.compile("metamorphic dust", Pattern.CASE_INSENSITIVE),
-		Pattern.compile("justiciar", Pattern.CASE_INSENSITIVE),
 		Pattern.compile("sanguinesti staff", Pattern.CASE_INSENSITIVE),
 		Pattern.compile("ghrazi rapier", Pattern.CASE_INSENSITIVE),
 		Pattern.compile("sanguine ornament kit", Pattern.CASE_INSENSITIVE),
@@ -69,19 +70,28 @@ public final class LootEligibility
 		Pattern.compile("elder venator fang", Pattern.CASE_INSENSITIVE)
 	);
 
+	private static final Set<Integer> JUSTICIAR_ARMOUR_IDS = Set.of(
+		ItemID.JUSTICIAR_FACEGUARD, ItemID.JUSTICIAR_CHESTGUARD, ItemID.JUSTICIAR_LEG_GUARDS);
+	private static final Set<String> JUSTICIAR_ARMOUR_NAMES = Set.of(
+		"justiciar faceguard", "justiciar chestguard", "justiciar legguards");
+
 	private LootEligibility() {}
 
-	public static boolean isAlwaysSubmit(String itemName)
+	public static boolean isAlwaysSubmit(AnchorModels.Item item, String sourceName)
 	{
-		if (itemName == null || itemName.isBlank()) return false;
-		return ALWAYS_SUBMIT.stream().anyMatch(pattern -> pattern.matcher(itemName).find());
+		String name = item.name == null ? "" : item.name.trim().toLowerCase(Locale.ROOT);
+		if (JUSTICIAR_ARMOUR_IDS.contains(item.itemId) || JUSTICIAR_ARMOUR_NAMES.contains(name))
+		{
+			String source = BossRegistry.normalize(sourceName);
+			return source.equals("theatre of blood") || source.equals("theatre of blood hard mode");
+		}
+		return ALWAYS_SUBMIT.stream().anyMatch(pattern -> pattern.matcher(name).find());
 	}
 
-	public static boolean shouldCapture(AnchorModels.Item item, AnchorModels.Rules rules)
+	public static boolean shouldCapture(AnchorModels.Item item, String sourceName, AnchorModels.Rules rules)
 	{
 		if (item == null || rules == null) return false;
-		String name = item.name == null ? "" : item.name.trim().toLowerCase(Locale.ROOT);
-		if (isAlwaysSubmit(name)) return true;
+		if (isAlwaysSubmit(item, sourceName)) return true;
 		return item.tradeable && item.quantity >= 1 && meetsMinimumValue(item, rules);
 	}
 
