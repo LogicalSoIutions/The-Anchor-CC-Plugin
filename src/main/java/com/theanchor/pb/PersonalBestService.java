@@ -117,6 +117,8 @@ public class PersonalBestService
 	private Scoreboard pendingScoreboard;
 	private String pendingSpecialActivity;
 	private long pendingSpecialActivityAt;
+	private Double pendingInfernoDuration;
+	private int pendingInfernoDurationTick;
 	private String pendingRaidActivity;
 	/** ToA uses total time; both ToB modes use completion time. */
 	private Long pendingRaidTotalDurationMillis;
@@ -132,6 +134,7 @@ public class PersonalBestService
 	public void onLogin()
 	{
 		pendingSpecialActivity = null;
+		pendingInfernoDuration = null;
 		pendingRaidActivity = null;
 		pendingRaidTotalDurationMillis = null;
 		pendingTobDurationMillis = null;
@@ -159,6 +162,8 @@ public class PersonalBestService
 	@Subscribe public void onChatMessage(ChatMessage event)
 	{
 		if (event.getType() != ChatMessageType.GAMEMESSAGE && event.getType() != ChatMessageType.SPAM) return;
+		Double precedingInfernoDuration = pendingInfernoDuration;
+		pendingInfernoDuration = null;
 		String message = normalizeCompletionMessage(event.getMessage());
 		Double colosseumSeconds = colosseumCompletionDuration(message);
 		if (colosseumSeconds != null)
@@ -224,18 +229,20 @@ public class PersonalBestService
 		if (tryCapturePendingRaid()) return;
 		String activity = specialActivityFromKillCount(message);
 		if (activity == null) activity = specialActivityFromCompletion(message);
-		if (activity != null && message.toLowerCase(Locale.ROOT).contains("complete"))
-		{
-			pendingSpecialActivity = activity;
-			pendingSpecialActivityAt = System.currentTimeMillis();
-		}
 		if (activity != null)
 		{
-			if (!message.toLowerCase(Locale.ROOT).contains("complete"))
+			if (precedingInfernoDuration != null && "Inferno".equals(activity))
 			{
-				pendingSpecialActivity = activity;
-				pendingSpecialActivityAt = System.currentTimeMillis();
+				int ageInTicks = client.getTickCount() - pendingInfernoDurationTick;
+				if (ageInTicks >= 0 && ageInTicks <= 1)
+				{
+					pendingSpecialActivity = null;
+					captureObservedSoloActivity(activity, precedingInfernoDuration);
+					return;
+				}
 			}
+			pendingSpecialActivity = activity;
+			pendingSpecialActivityAt = System.currentTimeMillis();
 			return;
 		}
 
@@ -245,6 +252,14 @@ public class PersonalBestService
 		long age = System.currentTimeMillis() - pendingSpecialActivityAt;
 		if (observedSeconds != null && pending != null && age >= 0 && age <= SPECIAL_ACTIVITY_TIMEOUT_MILLIS)
 			captureObservedSoloActivity(pending, observedSeconds);
+		else if (observedSeconds != null && message.regionMatches(true, 0, "Duration:", 0, "Duration:".length())
+			&& OBSERVED_ACTIVITY_DURATION.matcher(message).matches())
+		{
+			// Inferno can print the duration immediately before the kill count.
+			// Only the next game chat line can identify this otherwise generic timer.
+			pendingInfernoDuration = observedSeconds;
+			pendingInfernoDurationTick = client.getTickCount();
+		}
 		if (seconds == null)
 		{
 			if (observedSeconds != null)
