@@ -276,6 +276,13 @@ public final class AnchorModels
 		public List<Integer> itemIds = new ArrayList<>();
 		public List<Integer> bossIds = new ArrayList<>();
 		public Map<String, BingoTeam> teamsByDiscordId = new LinkedHashMap<>();
+		public BingoChatTeams chatTeams;
+	}
+	public static final class BingoChatTeams
+	{
+		public long startsAt;
+		public long endsAt;
+		public Map<String, String> namesByRsn;
 	}
 	public static final class BingoTeam
 	{

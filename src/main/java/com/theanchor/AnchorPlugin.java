@@ -27,6 +27,7 @@ import com.theanchor.ui.CollectionLogAutoSync;
 import com.theanchor.ui.CollectionLogRefreshButton;
 import com.theanchor.ui.ClanWorldSorter;
 import com.theanchor.ui.ClanMemberNotes;
+import com.theanchor.ui.ClanChatTeamTags;
 import com.theanchor.ui.EventAlertOverlay;
 import java.awt.Color;
 import java.awt.Graphics2D;
@@ -43,6 +44,7 @@ import javax.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
 import net.runelite.client.callback.ClientThread;
@@ -93,6 +95,7 @@ public class AnchorPlugin extends Plugin
 	@Inject private CollectionLogRefreshButton collectionLogRefreshButton;
 	@Inject private ClanWorldSorter clanWorldSorter;
 	@Inject private ClanMemberNotes clanMemberNotes;
+	@Inject private ClanChatTeamTags clanChatTeamTags;
 	@Inject private EventAlertService eventAlerts;
 	@Inject private EventAlertOverlay eventAlertOverlay;
 	@Inject private BingoEventOverlay bingoEventOverlay;
@@ -175,6 +178,7 @@ public class AnchorPlugin extends Plugin
 			|| event.getGameState() == GameState.CONNECTION_LOST)
 		{
 			eventAlerts.resetStateForWorldHopOrLogin();
+			clanChatTeamTags.reset();
 		}
 		if (event.getGameState() == GameState.LOGGED_IN) tryOnLoggedIn();
 		else if (event.getGameState() == GameState.LOGIN_SCREEN)
@@ -191,7 +195,16 @@ public class AnchorPlugin extends Plugin
 	{
 		parties.debugRaidTick(featuresActive);
 		tryOnLoggedIn();
-		if (featuresActive) eventAlerts.onGameTick();
+		if (featuresActive)
+		{
+			eventAlerts.onGameTick();
+			clanChatTeamTags.onGameTick();
+		}
+	}
+
+	@Subscribe public void onChatMessage(ChatMessage event)
+	{
+		if (featuresActive) clanChatTeamTags.onChatMessage(event.getMessageNode());
 	}
 
 	@Subscribe public void onConfigChanged(ConfigChanged event)
@@ -260,6 +273,7 @@ public class AnchorPlugin extends Plugin
 	{
 		if (!featuresActive) return;
 		featuresActive = false;
+		clientThread.invoke(clanChatTeamTags::reset);
 		weaponCreation.reset();
 		if (registered != null) for (Object listener : registered) eventBus.unregister(listener);
 		collectionLogRefreshButton.shutDown();
