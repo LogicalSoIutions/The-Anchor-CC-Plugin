@@ -1,5 +1,6 @@
 package com.theanchor.ui;
 
+import com.theanchor.AnchorConfig;
 import com.theanchor.api.AnchorApiClient;
 import com.theanchor.model.AnchorModels.BingoChatTeams;
 import java.util.IdentityHashMap;
@@ -25,6 +26,7 @@ public class ClanChatTeamTags
 	@Inject private Client client;
 	@Inject private ClientThread clientThread;
 	@Inject private AnchorApiClient api;
+	@Inject private AnchorConfig config;
 	private BingoChatTeams roster;
 	private long lastRefresh;
 	private boolean refreshStarted;
@@ -32,6 +34,7 @@ public class ClanChatTeamTags
 
 	public void onGameTick()
 	{
+		if (!config.eventChatOverride()) return;
 		if (roster != null && System.currentTimeMillis() > roster.endsAt) applyRoster(null);
 		long now = System.nanoTime();
 		if (refreshStarted && now - lastRefresh < REFRESH_NANOS) return;
@@ -40,14 +43,14 @@ public class ClanChatTeamTags
 		int request = ++requestId;
 		api.getBingo(result -> clientThread.invokeLater(() ->
 		{
-			if (request != requestId) return;
+			if (request != requestId || !config.eventChatOverride()) return;
 			applyRoster(result.isSuccessful() && result.value != null ? result.value.chatTeams : null);
 		}));
 	}
 
 	public void onChatMessage(MessageNode node)
 	{
-		if (applyTag(node)) client.refreshChat();
+		if (config.eventChatOverride() && applyTag(node)) client.refreshChat();
 	}
 
 	public void reset()

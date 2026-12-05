@@ -89,6 +89,11 @@ public interface AnchorConfig extends Config
 		section = EVENT_ALERTS, position = 5)
 	default Color eventAlertColor() { return new Color(0, 130, 235); }
 
+	@ConfigItem(keyName = "eventChatOverride", name = "Event Chat Override",
+		description = "Replace The Anchor clan chat tag with the sender's team name during Bingo events",
+		section = EVENT_ALERTS, position = 6)
+	default boolean eventChatOverride() { return true; }
+
 	@ConfigItem(keyName = "bingoOverlayEnabled", name = "Bingo Overlay",
 		description = "Show the active bingo event overlay",
 		section = BINGO_OVERLAY, position = 0)
