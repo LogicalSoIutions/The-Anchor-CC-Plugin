@@ -272,6 +272,9 @@ public final class AnchorModels
 	public static final class BingoEvent
 	{
 		public boolean active;
+		public String eventId;
+		public String startsAt;
+		public String endsAt;
 		public String eventTitle;
 		public List<Integer> itemIds = new ArrayList<>();
 		public List<Integer> bossIds = new ArrayList<>();
@@ -288,10 +291,12 @@ public final class AnchorModels
 	{
 		public String teamId;
 		public String teamName;
+		public List<String> rsns;
 	}
 	public static final class BingoRules
 	{
 		public int schemaVersion = 1;
+		public String eventId;
 		public String rulesVersion;
 		public List<Integer> itemIds = new ArrayList<>();
 		public List<Integer> bossIds = new ArrayList<>();
@@ -383,6 +388,7 @@ public final class AnchorModels
 		public String eventId;
 		public String submissionId;
 		public String status;
+		public List<ValidationMessage> validationMessages;
 	}
 
 	public static final class PbRecord

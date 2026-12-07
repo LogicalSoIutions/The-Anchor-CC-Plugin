@@ -4,9 +4,8 @@
  */
 package com.theanchor.events;
 
-import com.theanchor.evidence.EventPipeline;
+import com.theanchor.evidence.EventDeduplicator;
 import com.theanchor.model.AnchorModels;
-import com.theanchor.service.BingoService;
 import com.theanchor.service.BossRegistry;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -39,8 +38,8 @@ public class PetEventListener
 		"^Delve level:\\s*[1-9][0-9]*\\s+duration:\\s*[0-9]+(?::[0-9]{2})+(?:\\.[0-9]+)?(?=\\s|[.!]|$)",
 		Pattern.CASE_INSENSITIVE);
 	private static final Pattern CLAN_SOURCE_PATTERN = Pattern.compile("\\s+from\\s+(.+?)[.!…]*$", Pattern.CASE_INSENSITIVE);
-	@Inject private EventPipeline pipeline;
-	@Inject private BingoService bingo;
+	@Inject private RewardObservations rewards;
+	private final EventDeduplicator notifications = new EventDeduplicator(8_000L);
 	@Inject private Client client;
 	@Inject private ItemManager itemManager;
 	private String pendingPetMessage;
@@ -211,20 +210,10 @@ public class PetEventListener
 		details.put("obtained", !duplicate);
 		AnchorModels.Source source = currentBossSource();
 		String dedupeKey = petName == null ? message.toLowerCase(java.util.Locale.ROOT) : petName.toLowerCase(java.util.Locale.ROOT);
-		List<AnchorModels.Item> petItems = petItems(petName);
-		List<Integer> petItemIds = new ArrayList<>();
-		for (AnchorModels.Item item : petItems) petItemIds.add(item.itemId);
-		if (bingo.shouldCapturePet(source == null ? null : source.id, source == null ? null : source.name, petItemIds))
-		{
-			HashMap<String, Object> bingoDetails = new HashMap<>(details);
-			bingo.decorateDetails(bingoDetails);
-			pipeline.capture(bingo.eventType(), dedupeKey, source, petItems, bingoDetails, false,
-				bingo.rulesVersion(), bingo.screenshotRequired(), bingo.finalizeSubmission());
-		}
-		else
-		{
-			pipeline.capture("pet", dedupeKey, source, null, details, false);
-		}
+		if (client.getLocalPlayer() == null
+			|| !notifications.accept(client.getAccountHash() + "|" + client.getWorld() + "|" + dedupeKey,
+				System.currentTimeMillis())) return;
+		rewards.observePet(source, petItems(petName), details);
 	}
 
 	static boolean isDuplicatePetMessage(String message)
@@ -294,10 +283,17 @@ public class PetEventListener
 			if (matches == null) return result;
 			for (ItemPrice match : matches)
 			{
-				AnchorModels.Item item = new AnchorModels.Item(); item.itemId = match.getId(); item.name = match.getName(); item.quantity = 1;
-				ItemComposition composition = itemManager.getItemComposition(item.itemId);
-				if (composition != null) { item.tradeable = composition.isTradeable(); item.stackable = composition.isStackable(); }
+				ItemComposition composition = itemManager.getItemComposition(match.getId());
+				if (composition == null || !petName.equalsIgnoreCase(composition.getName())
+					|| composition.getNote() != -1) continue;
+				AnchorModels.Item item = new AnchorModels.Item();
+				item.itemId = match.getId();
+				item.name = composition.getName();
+				item.quantity = 1;
+				item.tradeable = composition.isTradeable();
+				item.stackable = composition.isStackable();
 				result.add(item);
+				break;
 			}
 		}
 		catch (RuntimeException ignored) { }

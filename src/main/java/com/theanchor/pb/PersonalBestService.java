@@ -7,6 +7,7 @@ package com.theanchor.pb;
 import com.theanchor.api.AnchorApiClient;
 import com.theanchor.evidence.EventPipeline;
 import com.theanchor.model.AnchorModels;
+import com.theanchor.service.BossRegistry;
 import com.theanchor.service.PartyTracker;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -97,11 +98,7 @@ public class PersonalBestService
 	{
 		String lower = key.toLowerCase(Locale.ROOT).trim();
 		if (DUPLICATE_KEYS.contains(lower)) return true;
-		return lower.startsWith("chambers of xeric")
-			|| lower.startsWith("theatre of blood")
-			|| lower.startsWith("tombs of amascut")
-			|| isFracturedArchiveKey(lower)
-			|| lower.startsWith("nightmare");
+		return BossRegistry.isRaid(lower) || lower.startsWith("nightmare");
 	}
 	@Inject private Client client;
 	@Inject private ClientThread clientThread;
@@ -738,7 +735,7 @@ public class PersonalBestService
 		if (lower.startsWith("chambers of xeric")) record.activity = "Chambers of Xeric";
 		else if (lower.startsWith("theatre of blood")) record.activity = "Theatre of Blood";
 		else if (lower.startsWith("tombs of amascut")) record.activity = "Tombs of Amascut";
-		else if (isFracturedArchiveKey(lower)) record.activity = "The Fractured Archive";
+		else if ("the fractured archive".equals(BossRegistry.raidKey(lower))) record.activity = "The Fractured Archive";
 		if (lower.contains("challenge mode")) record.variant = "challenge_mode";
 		else if (lower.contains("hard mode")) record.variant = "hard";
 		else if (lower.contains("entry mode")) record.variant = "entry";
@@ -834,18 +831,9 @@ public class PersonalBestService
 	{
 		if (activity == null) return false;
 		String lower = activity.toLowerCase(Locale.ROOT);
-		return lower.startsWith("chambers of xeric")
-			|| lower.startsWith("theatre of blood")
-			|| lower.startsWith("tombs of amascut")
-			|| isFracturedArchiveKey(lower)
-			|| lower.contains("nightmare");
+		return BossRegistry.isRaid(lower) || lower.contains("nightmare");
 	}
 
-	private static boolean isFracturedArchiveKey(String lower)
-	{
-		return lower.equals("the fractured archive") || lower.startsWith("the fractured archive ")
-			|| lower.equals("fractured archive") || lower.startsWith("fractured archive ");
-	}
 
 	static void parseStatLine(String heading, String line, List<AnchorModels.PbRecord> result)
 	{

@@ -5,6 +5,7 @@
 package com.theanchor.api;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonObject;
 import com.theanchor.AnchorConfig;
 import com.theanchor.model.AnchorModels;
 import java.io.IOException;
@@ -264,15 +265,26 @@ public class AnchorApiClient
 				try (Response ignored = response)
 				{
 					body = response.body() == null ? "" : response.body().string();
-					if (!response.isSuccessful() && response.code() != 409)
+					String path = request.url().encodedPath();
+					boolean eventUpload = "/api/runelite/events".equals(path);
+					boolean submissionAction = path.startsWith("/api/runelite/submissions/");
+					JsonObject statusBody = (eventUpload || submissionAction) && !response.isSuccessful()
+						? jsonObject(body) : null;
+					boolean acceptedConflict = response.code() == 409 && (eventUpload
+						? statusBody != null && statusBody.has("idempotentReplay") && statusBody.has("submissionId")
+						: !submissionAction || (statusBody != null && statusBody.has("submission")));
+					if (!response.isSuccessful() && !acceptedConflict)
 					{
-						journalResponse(requestId, request, startedAt, response.code(), body, safeError(response.code()));
+						String error = statusBody != null && statusBody.has("error") && statusBody.get("error").isJsonPrimitive()
+							? statusBody.get("error").getAsString() : safeError(response.code());
+						journalResponse(requestId, request, startedAt, response.code(), body, error);
 						log.error("Anchor API returned HTTP {} for {} {}: {}", response.code(), request.method(),
 							request.url().encodedPath(), responsePreview(body));
-						callback.complete(ApiResult.error(response.code(), safeError(response.code())));
+						callback.complete(ApiResult.error(response.code(), error));
 						return;
 					}
-					T parsed = body.isBlank() ? null : gson.fromJson(body, type);
+					T parsed = acceptedConflict && submissionAction ? gson.fromJson(statusBody.get("submission"), type)
+						: body.isBlank() ? null : gson.fromJson(body, type);
 					journalResponse(requestId, request, startedAt, response.code() == 409 ? 200 : response.code(), body, null);
 					callback.complete(ApiResult.ok(response.code() == 409 ? 200 : response.code(), parsed));
 				}
@@ -370,6 +382,12 @@ public class AnchorApiClient
 	}
 
 	private static String encode(String value) { return URLEncoder.encode(value == null ? "" : value, StandardCharsets.UTF_8).replace("+", "%20"); }
+	private JsonObject jsonObject(String body)
+	{
+		try { return gson.fromJson(body, JsonObject.class); }
+		catch (com.google.gson.JsonParseException ignored) { return null; }
+	}
+
 	private static String safeError(int status)
 	{
 		if (status == 401 || status == 403) return "Authentication code is invalid";

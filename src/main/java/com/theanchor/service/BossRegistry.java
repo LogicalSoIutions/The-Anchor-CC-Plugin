@@ -4,6 +4,7 @@
  */
 package com.theanchor.service;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -11,33 +12,33 @@ import java.util.Set;
 /** Canonical Anchor boss sources and the encounters which may be shared. */
 public final class BossRegistry
 {
+	private static final List<String> RAIDS = List.of(
+		"chambers of xeric", "theatre of blood", "tombs of amascut", "the fractured archive");
 	private static final Set<String> MULTI = Set.of(
-		"callisto", "chambers of xeric", "chambers of xeric challenge mode", "chaos elemental",
+		"callisto", "chaos elemental",
 		"chaos fanatic", "commander zilyana", "corporeal beast", "crazy archaeologist",
 		"general graardor", "giant mole", "kalphite queen", "king black dragon", "kreearra",
 		"kril tsutsaroth", "nex", "nightmare", "scurrius", "tempoross", "the hueycoatl",
-		"the fractured archive", "the royal titans", "theatre of blood", "theatre of blood hard mode", "tombs of amascut",
-		"tombs of amascut expert mode", "vetion", "wintertodt", "yama"
+		"the royal titans", "vetion", "wintertodt", "yama"
 	);
 
 	private static final Set<String> SUPPORTED = Set.of(
 		"abyssal sire", "alchemical hydra", "amoxliatl", "araxxor", "artio", "barrows chests",
-		"brutus", "bryophyta", "callisto", "calvarion", "cerberus", "chambers of xeric",
-		"chambers of xeric challenge mode", "chaos elemental", "chaos fanatic", "commander zilyana",
+		"brutus", "bryophyta", "callisto", "calvarion", "cerberus",
+		"chaos elemental", "chaos fanatic", "commander zilyana",
 		"corporeal beast", "crazy archaeologist", "dagannoth prime", "dagannoth rex",
 		"dagannoth supreme", "deranged archaeologist", "doom of mokhaiotl", "duke sucellus",
 		"general graardor", "giant mole", "grotesque guardians", "hespori", "kalphite queen",
 		"king black dragon", "kraken", "kreearra", "kril tsutsaroth", "lunar chests", "mad angel",
 		"maggot king", "mimic", "nex", "nightmare", "obor", "phantom muspah", "phosanis nightmare",
 		"sarachnis", "scorpia", "shellbane gryphon", "skotizo", "sol heredit", "spindel",
-		"tempoross", "the corrupted gauntlet", "the fractured archive", "the gauntlet", "the hueycoatl", "the leviathan",
-		"the royal titans", "the whisperer", "theatre of blood", "theatre of blood hard mode",
-		"thermonuclear smoke devil", "tombs of amascut", "tombs of amascut expert mode", "tzkal zuk",
+		"tempoross", "the corrupted gauntlet", "the gauntlet", "the hueycoatl", "the leviathan",
+		"the royal titans", "the whisperer", "thermonuclear smoke devil", "tzkal zuk",
 		"tztok jad", "vardorvis", "venenatis", "vetion", "vorkath", "wintertodt", "yama", "zalcano", "zulrah"
 	);
 
 	private static final Map<String, String> ALIASES = Map.ofEntries(
-		Map.entry("fractured archive", "the fractured archive"),
+		Map.entry("fractured archive", "the fractured archive"), Map.entry("tfa", "the fractured archive"),
 		Map.entry("barrows", "barrows chests"), Map.entry("lunar chest", "lunar chests"),
 		Map.entry("the mimic", "mimic"), Map.entry("the nightmare", "nightmare"),
 		Map.entry("dusk", "grotesque guardians"), Map.entry("dawn", "grotesque guardians"),
@@ -56,13 +57,18 @@ public final class BossRegistry
 
 	private BossRegistry() { }
 
-	public static boolean isSupported(String source) { return SUPPORTED.contains(normalize(source)); }
-	public static boolean canBeMulti(String source) { return MULTI.contains(normalize(source)); }
-	public static boolean isRaid(String source)
+	public static boolean isSupported(String source) { return isRaid(source) || SUPPORTED.contains(normalize(source)); }
+	public static boolean canBeMulti(String source) { return isRaid(source) || MULTI.contains(normalize(source)); }
+	public static boolean isRaid(String source) { return !raidKey(source).isEmpty(); }
+
+	/** The base raid name shared by its aliases and modes. */
+	public static String raidKey(String source)
 	{
 		String value = normalize(source);
-		return value.startsWith("chambers of xeric") || value.startsWith("theatre of blood")
-			|| value.startsWith("tombs of amascut") || value.equals("the fractured archive");
+		if (value.startsWith("fractured archive ")) value = "the " + value;
+		for (String raid : RAIDS)
+			if (value.equals(raid) || value.startsWith(raid + " ")) return raid;
+		return "";
 	}
 
 	static String normalize(String source)

@@ -134,7 +134,7 @@ public class PartyTracker
 		if (BossRegistry.isRaid(sourceName))
 		{
 			observeRaidWorldView(sourceName);
-			if (raidKey(sourceName).equals("the fractured archive") && sameRaid(sourceName, activeRaidSource))
+			if (BossRegistry.raidKey(sourceName).equals("the fractured archive") && sameRaid(sourceName, activeRaidSource))
 			{
 				List<String> liveNames = raidNames(sourceName);
 				if (!liveNames.isEmpty() || archivePartyCount() > 0) updateActiveRaid(sourceName, liveNames);
@@ -211,10 +211,10 @@ public class PartyTracker
 		String source = finalBossRaid(((NPC) actor).getName());
 		if (source == null) return;
 		// Ocellus has multiple NPC forms; only the final form proves completion.
-		if (raidKey(source).equals("the fractured archive") && ((NPC) actor).getId() != 16677) return;
+		if (BossRegistry.raidKey(source).equals("the fractured archive") && ((NPC) actor).getId() != 16677) return;
 		observeRaidWorldView(source);
 		List<String> finalNames = raidNames(source);
-		if (!finalNames.isEmpty() || (raidKey(source).equals("the fractured archive") && archivePartyCount() > 0))
+		if (!finalNames.isEmpty() || (BossRegistry.raidKey(source).equals("the fractured archive") && archivePartyCount() > 0))
 			updateActiveRaid(source, finalNames);
 		List<String> confirmedNames = sameRaid(source, activeRaidSource) ? activeRaidNames : finalNames;
 		completedRaidSource = source;
@@ -341,7 +341,7 @@ public class PartyTracker
 		{
 			observeRaidWorldView(activeRaidSource);
 			List<String> names = raidNames(activeRaidSource);
-			if (!names.isEmpty() || (raidKey(activeRaidSource).equals("the fractured archive") && archiveCount > 0))
+			if (!names.isEmpty() || (BossRegistry.raidKey(activeRaidSource).equals("the fractured archive") && archiveCount > 0))
 				updateActiveRaid(activeRaidSource, names);
 			return;
 		}
@@ -362,7 +362,7 @@ public class PartyTracker
 
 	private void startPolledRaid(String source, List<String> names)
 	{
-		boolean occupiedArchive = raidKey(source).equals("the fractured archive") && archivePartyCount() > 0;
+		boolean occupiedArchive = BossRegistry.raidKey(source).equals("the fractured archive") && archivePartyCount() > 0;
 		if ((names.isEmpty() && !occupiedArchive) || (awaitingCompletedRosterClear && sameRaid(source, completedRaidSource))) return;
 		if (sameRaid(source, completedRaidSource)) clearCompletedRaid();
 		observeRaidWorldView(source);
@@ -372,12 +372,12 @@ public class PartyTracker
 	private boolean completedRosterCleared()
 	{
 		if (completedRaidSource == null) return true;
-		String source = BossRegistry.normalize(completedRaidSource);
-		if (source.startsWith("chambers of xeric"))
+		String source = BossRegistry.raidKey(completedRaidSource);
+		if (source.equals("chambers of xeric"))
 			return client.getVarbitValue(VarbitID.RAIDS_CLIENT_INDUNGEON) == 0;
-		if (source.startsWith("tombs of amascut"))
+		if (source.equals("tombs of amascut"))
 			return toaPartyCount() == 0 || varcNames(TOA_MEMBER_NAME, 8).isEmpty();
-		if (source.startsWith("theatre of blood"))
+		if (source.equals("theatre of blood"))
 			return varcNames(TOB_MEMBER_NAME, 5).isEmpty();
 		if (source.equals("the fractured archive"))
 			return archiveEmptyTicks >= TFA_ROSTER_CLEAR_TICKS;
@@ -414,7 +414,7 @@ public class PartyTracker
 		// Archive slots disappear as teammates leave the reward room. Retain
 		// their names, clan status, and the largest occupied-slot count until
 		// this raid ends so delayed chest collection keeps the full party.
-		int observedSize = raidKey(source).equals("the fractured archive")
+		int observedSize = BossRegistry.raidKey(source).equals("the fractured archive")
 			? raidCount(source, cleaned.size()) : cleaned.size();
 		activeRaidPartySize = Math.max(activeRaidPartySize, observedSize);
 		if (source.equals(activeRaidSource) && cleaned.equals(activeRaidNames)) return;
@@ -478,17 +478,10 @@ public class PartyTracker
 
 	private static boolean sameRaid(String left, String right)
 	{
-		return left != null && right != null && raidKey(left).equals(raidKey(right));
+		String key = BossRegistry.raidKey(left);
+		return !key.isEmpty() && key.equals(BossRegistry.raidKey(right));
 	}
 
-	private static String raidKey(String source)
-	{
-		String value = BossRegistry.normalize(source);
-		if (value.startsWith("chambers of xeric")) return "chambers of xeric";
-		if (value.startsWith("theatre of blood")) return "theatre of blood";
-		if (value.startsWith("tombs of amascut")) return "tombs of amascut";
-		return value;
-	}
 
 	/** Kept for PB captures and callers without a loot source. */
 	public AnchorModels.Party snapshot() { return snapshot(null); }
@@ -589,10 +582,10 @@ public class PartyTracker
 
 	private List<String> raidNames(String sourceName)
 	{
-		String source = BossRegistry.normalize(sourceName);
-		if (source.startsWith("chambers of xeric")) return chambersNames();
-		if (source.startsWith("tombs of amascut")) return varcNames(TOA_MEMBER_NAME, 8);
-		if (source.startsWith("theatre of blood")) return varcNames(TOB_MEMBER_NAME, 5);
+		String source = BossRegistry.raidKey(sourceName);
+		if (source.equals("chambers of xeric")) return chambersNames();
+		if (source.equals("tombs of amascut")) return varcNames(TOA_MEMBER_NAME, 8);
+		if (source.equals("theatre of blood")) return varcNames(TOB_MEMBER_NAME, 5);
 		if (source.equals("the fractured archive")) return archiveNames();
 		return List.of();
 	}
@@ -601,13 +594,13 @@ public class PartyTracker
 	public Integer confirmedRaidTeamSize(String sourceName)
 	{
 		if (!BossRegistry.isRaid(sourceName)) return null;
-		if (raidKey(sourceName).equals("the fractured archive"))
+		if (BossRegistry.raidKey(sourceName).equals("the fractured archive"))
 		{
 			int count = archivePartyCount();
 			if (count > 0) return count;
 		}
 		AnchorModels.Party stored = storedRaidParty(sourceName);
-		if (raidKey(sourceName).equals("the fractured archive") && activeRaidNames.isEmpty()
+		if (BossRegistry.raidKey(sourceName).equals("the fractured archive") && activeRaidNames.isEmpty()
 			&& completedRaidNames.isEmpty()) return null;
 		if (stored != null) return stored.detectedPartySize;
 		List<String> names = raidNames(sourceName);
@@ -616,10 +609,10 @@ public class PartyTracker
 
 	private int raidCount(String sourceName, int namedCount)
 	{
-		String source = BossRegistry.normalize(sourceName);
-		if (source.startsWith("chambers of xeric"))
+		String source = BossRegistry.raidKey(sourceName);
+		if (source.equals("chambers of xeric"))
 			return namedCount > 0 ? namedCount : client.getVarbitValue(VarbitID.RAIDS_CLIENT_PARTYSIZE);
-		if (source.startsWith("tombs of amascut"))
+		if (source.equals("tombs of amascut"))
 			return namedCount > 0 ? namedCount : toaPartyCount();
 		if (source.equals("the fractured archive")) return Math.max(namedCount, archivePartyCount());
 		return namedCount;
@@ -715,7 +708,7 @@ public class PartyTracker
 	{
 		beginRaidStatus(source);
 		Player local = client.getLocalPlayer();
-		boolean archive = raidKey(source).equals("the fractured archive");
+		boolean archive = BossRegistry.raidKey(source).equals("the fractured archive");
 		if (local == null || local.getWorldView() == null) return;
 		if (archive ? archivePartyCount() == 0 : !client.isInInstancedRegion()) return;
 		Set<String> rosterKeys = new HashSet<>();
@@ -779,7 +772,7 @@ public class PartyTracker
 	private void debugRaidRoster(String reason, String source, List<String> names)
 	{
 		if (config == null || !config.debugRaidPartyDetection()) return;
-		String signature = reason + "|" + raidKey(source) + "|" + names + "|" + raidPlayerClanStatus;
+		String signature = reason + "|" + BossRegistry.raidKey(source) + "|" + names + "|" + raidPlayerClanStatus;
 		if (signature.equals(lastDebugRosterSignature)) return;
 		lastDebugRosterSignature = signature;
 		log.info("Raid party debug [{}]: {}", reason, raidDebugState(source, names));

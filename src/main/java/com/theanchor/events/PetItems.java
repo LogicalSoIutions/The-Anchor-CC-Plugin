@@ -1,6 +1,7 @@
 /* Portions adapted from the Llama Club pet notification code. */
 package com.theanchor.events;
 
+import com.theanchor.service.BossRegistry;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
@@ -35,17 +36,18 @@ final class PetItems
 		Map.entry("vardorvis", "Butch"), Map.entry("the gauntlet", "Youngllef"),
 		Map.entry("the corrupted gauntlet", "Youngllef"), Map.entry("wintertodt", "Phoenix"),
 		Map.entry("tempoross", "Tiny tempor"), Map.entry("zalcano", "Smolcano"),
-		Map.entry("chambers of xeric", "Olmlet"), Map.entry("chambers of xeric challenge mode", "Olmlet"),
-		Map.entry("theatre of blood", "Lil' zik"), Map.entry("theatre of blood hard mode", "Lil' zik"),
-		Map.entry("the fractured archive", "Orion"), Map.entry("fractured archive", "Orion"),
+		Map.entry("chambers of xeric", "Olmlet"),
+		Map.entry("theatre of blood", "Lil' zik"),
+		Map.entry("the fractured archive", "Orion"),
 		Map.entry("ocellus", "Orion"),
-		Map.entry("tombs of amascut", "Tumeken's guardian"),
-		Map.entry("tombs of amascut expert mode", "Tumeken's guardian")
+		Map.entry("tombs of amascut", "Tumeken's guardian")
 	);
 
 	static String forBoss(String boss)
 	{
 		if (boss == null) return null;
+		String raid = BossRegistry.raidKey(boss);
+		if (!raid.isEmpty()) return BOSS_PETS.get(raid);
 		return BOSS_PETS.get(boss.toLowerCase(java.util.Locale.ROOT)
 			.replace('\u2019', '\'').replace("'", "").replace(':', ' ').replace('-', ' ')
 			.trim().replaceAll("\\s+", " "));

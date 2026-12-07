@@ -3,23 +3,20 @@ package com.theanchor.evidence;
 import com.theanchor.AnchorConfig;
 import com.theanchor.api.AnchorApiClient;
 import com.theanchor.model.AnchorModels;
-import com.theanchor.service.BossRegistry;
 import com.theanchor.service.PartyTracker;
 import com.theanchor.service.RulesService;
+import java.awt.image.BufferedImage;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import net.runelite.api.Client;
@@ -32,12 +29,10 @@ import org.slf4j.LoggerFactory;
 public class EventPipeline
 {
 	private static final Logger log = LoggerFactory.getLogger(EventPipeline.class);
-	private static final long RAID_GROUP_SETTLE_MILLIS = 1_500L;
 	private final EventDeduplicator deduplicator = new EventDeduplicator(8_000L);
 	private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
-	private final Map<String, CaptureGroup> captureGroups = new ConcurrentHashMap<>();
-	private final Set<String> raidGroupsBeingSubmitted = ConcurrentHashMap.newKeySet();
-	private volatile CaptureGroup recentTriggerGroup;
+	private final Map<String, CompletionGroup> completionGroups = new java.util.HashMap<>();
+	private final Set<String> activeRequests = ConcurrentHashMap.newKeySet();
 	@Inject private Client client;
 	@Inject private AnchorConfig config;
 	@Inject private ScreenshotService screenshots;
@@ -52,116 +47,114 @@ public class EventPipeline
 	public void removeListener(Runnable listener) { listeners.remove(listener); }
 
 	public void capture(String type, String dedupeKey, AnchorModels.Source source, List<AnchorModels.Item> items,
-		java.util.Map<String, Object> details, boolean includeParty)
+		Map<String, Object> details, boolean includeParty)
 	{
-		capture(type, dedupeKey, source, items, details, includeParty, null, true, true, null);
-	}
-
-	/** Captures an event with the party snapshot taken at the observed completion. */
-	public void capture(String type, String dedupeKey, AnchorModels.Source source, List<AnchorModels.Item> items,
-		java.util.Map<String, Object> details, AnchorModels.Party party)
-	{
-		capture(type, dedupeKey, source, items, details, party != null, null, true, true, party);
+		capture(type, dedupeKey, source, items, details, includeParty, null);
 	}
 
 	public void capture(String type, String dedupeKey, AnchorModels.Source source, List<AnchorModels.Item> items,
-		java.util.Map<String, Object> details, boolean includeParty, String rulesVersionOverride,
-		boolean screenshotRequired, boolean finalizeSubmission)
+		Map<String, Object> details, AnchorModels.Party party)
 	{
-		capture(type, dedupeKey, source, items, details, includeParty, rulesVersionOverride,
-			screenshotRequired, finalizeSubmission, null);
+		capture(type, dedupeKey, source, items, details, party != null, party);
 	}
 
 	private void capture(String type, String dedupeKey, AnchorModels.Source source, List<AnchorModels.Item> items,
-		java.util.Map<String, Object> details, boolean includeParty, String rulesVersionOverride,
-		boolean screenshotRequired, boolean finalizeSubmission, AnchorModels.Party partyOverride)
+		Map<String, Object> details, boolean includeParty, AnchorModels.Party party)
 	{
-		if ("diary".equals(type) && !diaryContract.isEligible(details)) return;
-		Player local = client.getLocalPlayer();
+		if (client.getLocalPlayer() == null || ("diary".equals(type) && !diaryContract.isEligible(details))) return;
+		String account = String.valueOf(client.getAccountHash());
 		long now = System.currentTimeMillis();
-		if (local == null || local.getName() == null || !deduplicator.accept(type + '|' + dedupeKey, now)) return;
-		CaptureGroup group = groupFor(type, source, details, now);
-		boolean coordinatedRaidEvidence = group.coordinatesRaidEvidence(type);
-		group.captureStarted(now);
+		if (!deduplicator.accept(account + '|' + type + '|' + dedupeKey, now)) return;
+		String groupId = "personal_best".equals(type) || "diary".equals(type)
+			? completionGroup(account + '|' + client.getWorld() + '|' + dedupeKey, now) : UUID.randomUUID().toString();
+		captureObserved(type, groupId, List.of(type), source, items, details, includeParty, party, null, true, null);
+	}
+
+	public CompletableFuture<BufferedImage> captureProof()
+	{
+		CompletableFuture<BufferedImage> proof = new CompletableFuture<>();
+		screenshots.captureNextFrame(proof::complete);
+		return proof.completeOnTimeout(null, 5, TimeUnit.SECONDS);
+	}
+
+	public void captureObserved(String type, String groupId, List<String> groupTypes, AnchorModels.Source source,
+		List<AnchorModels.Item> items, Map<String, Object> details, boolean includeParty, AnchorModels.Party party,
+		String rulesVersion, boolean finalizeSubmission, CompletableFuture<BufferedImage> proof)
+	{
+		Player local = client.getLocalPlayer();
+		if (local == null || local.getName() == null || ("diary".equals(type) && !diaryContract.isEligible(details))) return;
 		AnchorModels.EventEnvelope envelope = new AnchorModels.EventEnvelope();
-		envelope.eventId = UUID.randomUUID().toString(); envelope.eventType = type; envelope.capturedAt = Instant.now().toString();
-		envelope.player = new AnchorModels.PlayerIdentity(); envelope.player.name = local.getName(); envelope.player.accountHash = String.valueOf(client.getAccountHash());
-		envelope.source = source; if (items != null) envelope.items.addAll(items); if (details != null) envelope.details.putAll(details);
+		envelope.eventId = UUID.randomUUID().toString();
+		envelope.eventType = type;
+		envelope.capturedAt = Instant.now().toString();
+		envelope.player = new AnchorModels.PlayerIdentity();
+		envelope.player.name = local.getName();
+		envelope.player.accountHash = String.valueOf(client.getAccountHash());
+		envelope.source = source;
+		if (items != null) envelope.items.addAll(items);
+		if (details != null) envelope.details.putAll(details);
 		String partySource = source == null ? null : source.name;
-		if (partySource == null && details != null && details.get("record") instanceof AnchorModels.PbRecord)
-			partySource = ((AnchorModels.PbRecord) details.get("record")).activity;
 		boolean individualAward = isIndividualAward(type, partySource, details)
 			|| ("loot".equals(type) && source != null && "creation".equals(source.type));
-		envelope.party = partyOverride != null ? partyOverride
-			: includeParty ? parties.snapshot(partySource, individualAward) : null;
-		// Collection-log notifications normally have no party metadata. Keep a
-		// provisional raid roster for a clog-only raid; prepareRaidGroup removes it
-		// when normal raid loot supplies the authoritative roster.
-		if (envelope.party == null && "collection_log".equals(type) && isRaidSource(partySource))
-			envelope.party = parties.snapshot(partySource, false);
-		if (individualAward && envelope.party == null)
-			envelope.party = parties.snapshot(partySource, true);
-		envelope.rulesVersion = rulesVersionOverride == null || rulesVersionOverride.isBlank()
-			? rules.current().version : rulesVersionOverride;
+		envelope.party = individualAward ? parties.snapshot(partySource, true)
+			: party != null ? party : includeParty ? parties.snapshot(partySource, false) : null;
+		envelope.rulesVersion = rulesVersion == null || rulesVersion.isBlank() ? rules.current().version : rulesVersion;
 		envelope.pluginVersion = AnchorApiClient.PLUGIN_VERSION;
-		envelope.context.put("world", client.getWorld()); envelope.context.put("gameCycle", client.getGameCycle());
-		envelope.context.put("submissionGroupId", group.id);
-		envelope.context.put("submissionTypes", group.types());
+		envelope.context.put("world", client.getWorld());
+		envelope.context.put("gameCycle", client.getGameCycle());
+		envelope.context.put("submissionGroupId", groupId);
+		envelope.context.put("submissionTypes", groupTypes);
+		envelope.context.put("independentEntries", true);
 		envelope.context.put("finalizeSubmission", finalizeSubmission);
-		if (!screenshotRequired || "personal_best".equals(type))
+
+		boolean needsProof = !"personal_best".equals(type);
+		CompletableFuture<BufferedImage> image = needsProof ? (proof == null ? captureProof() : proof)
+			: CompletableFuture.completedFuture(null);
+		image.thenAcceptAsync(frame -> saveEvidence(envelope, frame, needsProof), executor);
+	}
+
+	private void saveEvidence(AnchorModels.EventEnvelope envelope, BufferedImage frame, boolean needsProof)
+	{
+		try
 		{
-			executor.execute(() ->
+			EvidenceStore.Record record = null;
+			if (frame != null)
 			{
-				try
-				{
-					if ("diary".equals(type) && !diaryContract.isEligible(envelope.details))
-					{
-						group.captureFinished();
-						return;
-					}
-					refreshStoredGroup(group);
-					envelope.context.put("submissionTypes", group.types());
-					EvidenceStore.Record record = store.saveMetadata(envelope); notifyListeners();
-					group.captureFinished();
-					if (coordinatedRaidEvidence) queueRaidGroup(group);
-					else upload(record, false);
-				}
-				catch (Exception e)
-				{
-					group.captureFinished();
-					log.error("Could not save evidence metadata for event {} ({})", envelope.eventId, envelope.eventType, e);
-				}
-			});
-			return;
-		}
-		screenshots.captureNextFrame(image ->
-		{
-			if (image == null)
-			{
-				group.captureFinished();
-				log.error("Evidence capture returned no screenshot for event {} ({})", envelope.eventId, envelope.eventType);
-				return;
+				try { record = store.save(envelope, frame); }
+				catch (java.io.IOException e) { log.error("Could not save proof for event {}", envelope.eventId, e); }
 			}
-			try
+			if (record == null)
 			{
-				if ("diary".equals(type) && !diaryContract.isEligible(envelope.details))
+				record = store.saveMetadata(envelope);
+				if (needsProof)
 				{
-					group.captureFinished();
+					record.status = AnchorModels.EventStatus.FAILED;
+					record.error = "Screenshot unavailable";
+					persist(record);
 					return;
 				}
-				refreshStoredGroup(group);
-				envelope.context.put("submissionTypes", group.types());
-				EvidenceStore.Record record = store.save(envelope, image); notifyListeners();
-				group.captureFinished();
-				if (coordinatedRaidEvidence) queueRaidGroup(group);
-				else upload(record, false);
 			}
-			catch (Exception e)
-			{
-				group.captureFinished();
-				log.error("Could not save evidence for event {} ({})", envelope.eventId, envelope.eventType, e);
-			}
-		});
+			notifyListeners();
+			upload(record, false);
+		}
+		catch (Exception e)
+		{
+			log.error("Could not save evidence for event {} ({})", envelope.eventId, envelope.eventType, e);
+		}
+	}
+
+	private synchronized String completionGroup(String key, long now)
+	{
+		completionGroups.values().removeIf(group -> now - group.observedAt > 4_000L);
+		return completionGroups.computeIfAbsent(key, ignored -> new CompletionGroup(now)).id;
+	}
+
+	private static final class CompletionGroup
+	{
+		private final String id = UUID.randomUUID().toString();
+		private final long observedAt;
+
+		private CompletionGroup(long observedAt) { this.observedAt = observedAt; }
 	}
 
 	public void retryAll()
@@ -171,197 +164,86 @@ public class EventPipeline
 		executor.execute(() ->
 		{
 			for (EvidenceStore.Record record : store.records())
-				if (record.status == AnchorModels.EventStatus.PENDING || record.status == AnchorModels.EventStatus.FAILED) upload(record, true);
+			{
+				if (record.status == AnchorModels.EventStatus.PENDING || record.status == AnchorModels.EventStatus.FAILED
+					|| record.status == AnchorModels.EventStatus.UPLOADING) upload(record, true);
+				else if (record.status == AnchorModels.EventStatus.DRAFT && record.error == null && shouldAutoSubmit(record))
+					autoSubmit(record);
+			}
 		});
-	}
-
-	public List<EvidenceStore.Record> groupRecords(EvidenceStore.Record record)
-	{
-		String groupId = submissionGroupId(record);
-		if (groupId == null) return record == null ? java.util.Collections.emptyList() : java.util.Collections.singletonList(record);
-		List<EvidenceStore.Record> matches = new ArrayList<>();
-		for (EvidenceStore.Record candidate : store.records())
-			if (groupId.equals(submissionGroupId(candidate))) matches.add(candidate);
-		return matches;
-	}
-
-	public void retryGroup(EvidenceStore.Record record)
-	{
-		for (EvidenceStore.Record member : groupRecords(record))
-			if (member.status == AnchorModels.EventStatus.PENDING || member.status == AnchorModels.EventStatus.FAILED)
-				upload(member, true);
-	}
-
-	public void updateAndSubmitGroup(EvidenceStore.Record record, int partySize, int clanMembers, int nonClanMembers,
-		List<AnchorModels.PartyMember> partyMembers, String notes)
-	{
-		for (EvidenceStore.Record member : groupRecords(record))
-			if (member.status == AnchorModels.EventStatus.DRAFT)
-				updateAndSubmit(member, partySize, clanMembers, nonClanMembers, partyMembers, notes);
 	}
 
 	public void upload(EvidenceStore.Record record, boolean manual)
 	{
-		if (!diaryEligible(record)) return;
+		String id = eventId(record);
+		if (!activeRequests.add(id)) return;
+		EvidenceStore.Record latest = store.record(id);
+		if (latest == null || (latest.status != AnchorModels.EventStatus.PENDING
+			&& latest.status != AnchorModels.EventStatus.FAILED && latest.status != AnchorModels.EventStatus.UPLOADING))
+		{
+			activeRequests.remove(id);
+			return;
+		}
+		uploadPending(latest, manual);
+	}
+
+	private void uploadPending(EvidenceStore.Record record, boolean manual)
+	{
+		if (!diaryEligible(record))
+		{
+			activeRequests.remove(eventId(record));
+			return;
+		}
 		String code = config.authenticationCode() == null ? "" : config.authenticationCode().trim();
 		if (code.isEmpty())
 		{
+			activeRequests.remove(eventId(record));
 			log.error("Skipped upload for event {} ({}): no authentication code is configured", eventId(record), eventType(record));
 			return;
 		}
 		record.status = AnchorModels.EventStatus.UPLOADING; record.error = null; record.updatedAt = Instant.now().toString(); persist(record);
 		Filepath screenshot;
-		try { screenshot = "personal_best".equals(eventType(record)) ? null : store.screenshot(record); }
+		try
+		{
+			screenshot = "personal_best".equals(eventType(record)) ? null : store.screenshot(record);
+			if (!"personal_best".equals(eventType(record)) && (screenshot == null || !screenshot.isFile()))
+				throw new java.io.IOException("Screenshot unavailable");
+		}
 		catch (java.io.IOException | IllegalArgumentException e)
 		{
 			record.status = AnchorModels.EventStatus.FAILED;
-			record.error = "Invalid evidence reference";
+			record.error = "Screenshot unavailable";
 			persist(record);
+			activeRequests.remove(eventId(record));
 			return;
 		}
-		executor.execute(() ->
+		api.uploadEvent(record.metadata, screenshot, record.format, result ->
 		{
-			if (!diaryEligible(record)) return;
-			api.uploadEvent(record.metadata, screenshot, record.format, result ->
+			if (result.isSuccessful() && result.value != null && result.value.submissionId != null)
 			{
-				if (result.isSuccessful() && result.value != null)
+				record.submissionId = result.value.submissionId; record.status = parseStatus(result.value.status);
+				record.error = validationSummary(result.value.validationMessages);
+				record.retryCount = 0;
+			}
+			else
+			{
+				record.status = AnchorModels.EventStatus.FAILED;
+				record.error = result.error == null ? "Empty server response" : result.error;
+				record.retryCount++;
+				log.error("Evidence upload failed for event {} ({}): HTTP {}, error={}, retry={}, manual={}",
+					eventId(record), eventType(record), result.statusCode, record.error, record.retryCount, manual);
+				if (!manual && result.isRetryable() && record.retryCount <= 5)
 				{
-					record.submissionId = result.value.submissionId; record.status = parseStatus(result.value.status);
-					record.error = validationSummary(result.value.validationMessages);
-					record.retryCount = 0;
+					long delay = Math.min(300, 5L << Math.min(6, record.retryCount));
+					executor.schedule(() -> upload(record, false), delay, TimeUnit.SECONDS);
 				}
-				else
-				{
-					record.status = AnchorModels.EventStatus.FAILED;
-					record.error = result.error == null ? "Empty server response" : result.error;
-					record.retryCount++;
-					log.error("Evidence upload failed for event {} ({}): HTTP {}, error={}, retry={}, manual={}",
-						eventId(record), eventType(record), result.statusCode, record.error, record.retryCount, manual);
-					if (!manual && result.isRetryable() && record.retryCount <= 5)
-					{
-						long delay = Math.min(300, 5L << Math.min(6, record.retryCount));
-						executor.schedule(() -> upload(record, false), delay, TimeUnit.SECONDS);
-					}
-				}
-				record.updatedAt = Instant.now().toString(); persist(record);
-				// Any completed raid upload can unblock another member, including team
-				// loot that needs manual review or loot the server already submitted.
-				if (isCoordinatedRaidRecord(record)) maybeAutoSubmitRaidGroup(record);
-				else if (record.status == AnchorModels.EventStatus.DRAFT && shouldAutoSubmit(record)) autoSubmit(record);
-			});
+			}
+			record.updatedAt = Instant.now().toString(); persist(record);
+			activeRequests.remove(eventId(record));
+			if (record.status == AnchorModels.EventStatus.DRAFT && shouldAutoSubmit(record)
+				&& (result.value.validationMessages == null || result.value.validationMessages.stream()
+					.noneMatch(message -> message != null && "error".equalsIgnoreCase(message.severity)))) autoSubmit(record);
 		});
-	}
-
-	private boolean isCoordinatedRaidRecord(EvidenceStore.Record record)
-	{
-		if (record == null || record.metadata == null) return false;
-		String type = record.metadata.eventType;
-		return ("loot".equals(type) || "collection_log".equals(type))
-			&& isRaidSource(record.metadata.source == null ? null : record.metadata.source.name);
-	}
-
-	private void queueRaidGroup(CaptureGroup group)
-	{
-		if (group == null) return;
-		synchronized (group)
-		{
-			if (group.uploadTask != null) group.uploadTask.cancel(false);
-			group.uploadTask = executor.schedule(() -> uploadRaidGroupWhenReady(group),
-				RAID_GROUP_SETTLE_MILLIS, TimeUnit.MILLISECONDS);
-		}
-	}
-
-	private void uploadRaidGroupWhenReady(CaptureGroup group)
-	{
-		if (group == null) return;
-		synchronized (group)
-		{
-			if (group.pendingCaptures > 0)
-			{
-				group.uploadTask = executor.schedule(() -> uploadRaidGroupWhenReady(group),
-					RAID_GROUP_SETTLE_MILLIS, TimeUnit.MILLISECONDS);
-				return;
-			}
-			if (group.uploadStarted) return;
-			group.uploadStarted = true;
-		}
-
-		List<EvidenceStore.Record> records = groupRecords(group.id);
-		if (records.isEmpty()) return;
-		prepareRaidGroup(records);
-		for (EvidenceStore.Record member : records)
-			if (member.status == AnchorModels.EventStatus.PENDING || member.status == AnchorModels.EventStatus.FAILED)
-				upload(member, false);
-	}
-
-	private List<EvidenceStore.Record> groupRecords(String groupId)
-	{
-		List<EvidenceStore.Record> records = new ArrayList<>();
-		if (groupId == null) return records;
-		for (EvidenceStore.Record record : store.records())
-			if (groupId.equals(submissionGroupId(record))) records.add(record);
-		return records;
-	}
-
-	private void prepareRaidGroup(List<EvidenceStore.Record> records)
-	{
-		boolean hasLoot = records.stream().anyMatch(record -> record.metadata != null
-			&& "loot".equals(record.metadata.eventType));
-		for (EvidenceStore.Record record : records)
-		{
-			if (record.metadata == null || !"collection_log".equals(record.metadata.eventType)
-				|| !isRaidSource(record.metadata.source == null ? null : record.metadata.source.name)) continue;
-			if (hasLoot)
-			{
-				// The normal raid-loot envelope is authoritative for the roster.
-				record.metadata.party = null;
-			}
-			else if (record.metadata.party == null)
-			{
-				record.metadata.party = parties.snapshot(record.metadata.source.name, false);
-			}
-			try { store.writeRecord(record); }
-			catch (Exception e) { log.error("Could not prepare raid evidence group {}", submissionGroupId(record), e); }
-		}
-	}
-
-	private void maybeAutoSubmitRaidGroup(EvidenceStore.Record trigger)
-	{
-		String groupId = trigger == null ? null : submissionGroupId(trigger);
-		List<EvidenceStore.Record> records = groupRecords(groupId);
-		if (records.isEmpty()) return;
-		for (EvidenceStore.Record record : records)
-			if (record.status != AnchorModels.EventStatus.DRAFT
-				&& record.status != AnchorModels.EventStatus.SUBMITTED
-				&& record.status != AnchorModels.EventStatus.APPROVED
-				&& record.status != AnchorModels.EventStatus.REJECTED) return;
-
-		AnchorModels.Party party = null;
-		for (EvidenceStore.Record record : records)
-			if (record.metadata != null && "loot".equals(record.metadata.eventType) && record.metadata.party != null)
-			{
-				party = record.metadata.party;
-				break;
-			}
-		if (party == null)
-			for (EvidenceStore.Record record : records)
-				if (record.metadata != null && record.metadata.party != null)
-				{
-					party = record.metadata.party;
-					break;
-				}
-
-		List<EvidenceStore.Record> eligible = new ArrayList<>();
-		for (EvidenceStore.Record record : records)
-			if (record.status == AnchorModels.EventStatus.DRAFT && shouldAutoSubmit(record)) eligible.add(record);
-		if (eligible.isEmpty() || groupId == null || !raidGroupsBeingSubmitted.add(groupId)) return;
-		AtomicInteger remaining = new AtomicInteger(eligible.size());
-		Runnable release = () ->
-		{
-			if (remaining.decrementAndGet() == 0) raidGroupsBeingSubmitted.remove(groupId);
-		};
-		for (EvidenceStore.Record record : eligible)
-			autoSubmit(record, "diary".equals(record.metadata.eventType) ? record.metadata.party : party, release);
 	}
 
 	private boolean shouldAutoSubmit(EvidenceStore.Record record)
@@ -397,7 +279,8 @@ public class EventPipeline
 		if ("pet".equals(type) || ("bingo".equals(type) && value(details, "petName") != null))
 			return true;
 		if (!("loot".equals(type) || "bingo".equals(type)) || details == null) return false;
-		return PartyTracker.isIndividualRaidReward(sourceName, value(details, "itemName"));
+		return Boolean.TRUE.equals(details.get("individualAward"))
+			|| PartyTracker.isIndividualRaidReward(sourceName, value(details, "itemName"));
 	}
 
 	private static String value(Map<String, Object> details, String key)
@@ -409,35 +292,32 @@ public class EventPipeline
 	private void autoSubmit(EvidenceStore.Record record)
 	{
 		AnchorModels.Party party = record.metadata.party;
-		autoSubmit(record, party);
-	}
-
-	private void autoSubmit(EvidenceStore.Record record, AnchorModels.Party party)
-	{
-		autoSubmit(record, party, () -> { });
-	}
-
-	private void autoSubmit(EvidenceStore.Record record, AnchorModels.Party party, Runnable completion)
-	{
-		int partySize = party == null ? 1 : party.submittedPartySize;
-		int clanMembers = party == null ? 0 : party.submittedClanMemberCount;
-		int nonClanMembers = party == null ? 0 : party.submittedNonClanMemberCount;
-		updateAndSubmit(record, partySize, clanMembers, nonClanMembers,
-			party == null ? List.of() : party.submittedMembers, "", completion);
+		updateAndSubmit(record, party == null ? 1 : party.submittedPartySize,
+			party == null ? 0 : party.submittedClanMemberCount,
+			party == null ? 0 : party.submittedNonClanMemberCount,
+			party == null ? List.of() : party.submittedMembers, "");
 	}
 
 	public void updateAndSubmit(EvidenceStore.Record record, int partySize, int clanMembers, int nonClanMembers,
 		List<AnchorModels.PartyMember> partyMembers, String notes)
 	{
-		updateAndSubmit(record, partySize, clanMembers, nonClanMembers, partyMembers, notes, () -> { });
+		String id = eventId(record);
+		if (!activeRequests.add(id)) return;
+		EvidenceStore.Record latest = store.record(id);
+		if (latest == null || latest.status != AnchorModels.EventStatus.DRAFT)
+		{
+			activeRequests.remove(id);
+			return;
+		}
+		submitDraft(latest, partySize, clanMembers, nonClanMembers, partyMembers, notes);
 	}
 
-	private void updateAndSubmit(EvidenceStore.Record record, int partySize, int clanMembers, int nonClanMembers,
-		List<AnchorModels.PartyMember> partyMembers, String notes, Runnable completion)
+	private void submitDraft(EvidenceStore.Record record, int partySize, int clanMembers, int nonClanMembers,
+		List<AnchorModels.PartyMember> partyMembers, String notes)
 	{
 		if (!diaryEligible(record))
 		{
-			completion.run();
+			activeRequests.remove(eventId(record));
 			return;
 		}
 		if ("diary".equals(eventType(record))
@@ -445,7 +325,7 @@ public class EventPipeline
 		{
 			record.error = "Party size must match the observed diary activity";
 			persist(record);
-			completion.run();
+			activeRequests.remove(eventId(record));
 			return;
 		}
 		if (record.submissionId == null)
@@ -453,12 +333,9 @@ public class EventPipeline
 			record.error = "Submission ID is unavailable; retry the upload";
 			log.error("Could not submit event {}: submission ID is unavailable", eventId(record));
 			persist(record);
-			completion.run();
+			activeRequests.remove(eventId(record));
 			return;
 		}
-		record.status = AnchorModels.EventStatus.UPLOADING;
-		record.error = null;
-		persist(record);
 		int size = Math.max(1, partySize);
 		int clan = Math.max(0, Math.min(size, clanMembers));
 		int nonClan = Math.max(0, Math.min(size - clan, nonClanMembers));
@@ -470,6 +347,9 @@ public class EventPipeline
 			record.metadata.party.submittedNonClanMemberCount = nonClan;
 			record.metadata.party.submittedMembers = members;
 		}
+		record.status = AnchorModels.EventStatus.UPLOADING;
+		record.error = null;
+		persist(record);
 		api.updateSubmission(record.submissionId, size, clan, nonClan, members, notes == null ? "" : notes, patched ->
 		{
 			if (!patched.isSuccessful())
@@ -479,26 +359,38 @@ public class EventPipeline
 				log.error("Submission update failed for event {} (submission {}): HTTP {}, error={}",
 					eventId(record), record.submissionId, patched.statusCode, patched.error);
 				persist(record);
-				completion.run();
+				activeRequests.remove(eventId(record));
+				return;
+			}
+			if (patched.value != null && patched.value.get("status") instanceof String
+				&& !"draft".equalsIgnoreCase((String) patched.value.get("status")))
+			{
+				record.status = parseStatus((String) patched.value.get("status"));
+				persist(record);
+				activeRequests.remove(eventId(record));
 				return;
 			}
 			if (!diaryEligible(record))
 			{
-				completion.run();
+				activeRequests.remove(eventId(record));
 				return;
 			}
 			api.submit(record.submissionId, submitted ->
 			{
-				if (submitted.isSuccessful()) { record.status = AnchorModels.EventStatus.SUBMITTED; record.error = null; }
+				if (submitted.isSuccessful() && submitted.value != null && submitted.value.get("status") instanceof String)
+				{
+					record.status = parseStatus((String) submitted.value.get("status"));
+					record.error = null;
+				}
 				else
 				{
 					record.status = AnchorModels.EventStatus.DRAFT;
-					record.error = submitted.error;
+					record.error = submitted.error == null ? "Empty server response" : submitted.error;
 					log.error("Submission failed for event {} (submission {}): HTTP {}, error={}",
 						eventId(record), record.submissionId, submitted.statusCode, submitted.error);
 				}
 				persist(record);
-				completion.run();
+				activeRequests.remove(eventId(record));
 			});
 		});
 	}
@@ -519,10 +411,14 @@ public class EventPipeline
 			{
 				for (EvidenceStore.Record record : records)
 				{
-					if ((summary.eventId != null && summary.eventId.equals(record.metadata.eventId))
-						|| (summary.submissionId != null && summary.submissionId.equals(record.submissionId)))
+					if (!activeRequests.contains(eventId(record)) && ((summary.eventId != null && summary.eventId.equals(record.metadata.eventId))
+						|| (summary.submissionId != null && summary.submissionId.equals(record.submissionId))))
 					{
-						record.submissionId = summary.submissionId; record.status = parseStatus(summary.status);
+						record.submissionId = summary.submissionId;
+						AnchorModels.EventStatus status = parseStatus(summary.status);
+						String validationError = validationSummary(summary.validationMessages);
+						if (status != record.status || validationError != null) record.error = validationError;
+						record.status = status;
 						persist(record);
 					}
 				}
@@ -541,66 +437,11 @@ public class EventPipeline
 
 	private void persist(EvidenceStore.Record record)
 	{
-		try { store.writeRecord(record); }
+		try { store.updateRecord(record); }
 		catch (Exception e) { log.error("Could not persist event {} ({})", eventId(record), eventType(record), e); }
 		notifyListeners();
 	}
 	private void notifyListeners() { for (Runnable listener : listeners) listener.run(); }
-
-	private synchronized CaptureGroup groupFor(String type, AnchorModels.Source source,
-		java.util.Map<String, Object> details, long now)
-	{
-		String key = encounterKey(source, details);
-		CaptureGroup group = key == null ? null : captureGroups.get(key);
-		if (group == null || now - group.lastSeen > 8_000L || group.contains(type))
-		{
-			CaptureGroup recent = recentTriggerGroup;
-			boolean triggerPair = recent != null && now - recent.lastSeen <= 4_000L
-				&& (("bingo".equals(type) && recent.contains("personal_best"))
-					|| ("personal_best".equals(type) && recent.contains("bingo")));
-			group = triggerPair ? recent : new CaptureGroup(UUID.randomUUID().toString(), now,
-				isRaidSource(source == null ? null : source.name));
-			if (key != null) captureGroups.put(key, group);
-		}
-		group.add(type, now);
-		if ("bingo".equals(type) || "personal_best".equals(type) || group.contains("bingo")) recentTriggerGroup = group;
-		return group;
-	}
-
-	private void refreshStoredGroup(CaptureGroup group)
-	{
-		for (EvidenceStore.Record record : store.records())
-		{
-			if (!group.id.equals(submissionGroupId(record)) || record.metadata == null) continue;
-			record.metadata.context.put("submissionTypes", group.types());
-			try { store.writeRecord(record); }
-			catch (Exception e) { log.error("Could not update submission group {}", group.id, e); }
-		}
-	}
-
-	private static String encounterKey(AnchorModels.Source source, java.util.Map<String, Object> details)
-	{
-		String value = source == null ? null : source.name;
-		if ((value == null || value.isBlank()) && details != null)
-		{
-			Object record = details.get("record");
-			if (record instanceof AnchorModels.PbRecord) value = ((AnchorModels.PbRecord) record).activity;
-			else if (record instanceof java.util.Map) value = String.valueOf(((java.util.Map<?, ?>) record).get("activity"));
-		}
-		if (value == null || value.isBlank() || "null".equals(value)) return null;
-		String normalized = value.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "");
-		// Loot and collection-log sources can use different raid variants (for
-		// example, normal versus hard mode). They still belong to one evidence
-		// group for this completion.
-		if (isRaidSource(value))
-		{
-			if (normalized.startsWith("chambersofxeric")) return "chambersofxeric";
-			if (normalized.startsWith("theatreofblood")) return "theatreofblood";
-			if (normalized.startsWith("tombsofamascut")) return "tombsofamascut";
-			if (normalized.equals("thefracturedarchive") || normalized.equals("fracturedarchive")) return "fracturedarchive";
-		}
-		return normalized;
-	}
 
 	private static List<AnchorModels.PartyMember> copyPartyMembers(List<AnchorModels.PartyMember> source)
 	{
@@ -615,44 +456,6 @@ public class EventPipeline
 			copy.add(value);
 		}
 		return copy;
-	}
-
-	private static boolean isRaidSource(String source)
-	{
-		return source != null && BossRegistry.isRaid(source);
-	}
-
-	public static String submissionGroupId(EvidenceStore.Record record)
-	{
-		if (record == null || record.metadata == null || record.metadata.context == null) return null;
-		Object value = record.metadata.context.get("submissionGroupId");
-		return value == null ? null : String.valueOf(value);
-	}
-
-	private static final class CaptureGroup
-	{
-		private final String id;
-		private final boolean raid;
-		private final Set<String> eventTypes = new LinkedHashSet<>();
-		private long lastSeen;
-		private int pendingCaptures;
-		private boolean uploadStarted;
-		private ScheduledFuture<?> uploadTask;
-		private CaptureGroup(String id, long lastSeen, boolean raid)
-		{
-			this.id = id;
-			this.lastSeen = lastSeen;
-			this.raid = raid;
-		}
-		private synchronized void add(String type, long seen) { eventTypes.add(type); lastSeen = seen; }
-		private synchronized boolean contains(String type) { return eventTypes.contains(type); }
-		private synchronized List<String> types() { return new ArrayList<>(eventTypes); }
-		private synchronized boolean coordinatesRaidEvidence(String type)
-		{
-			return raid && ("loot".equals(type) || "collection_log".equals(type));
-		}
-		private synchronized void captureStarted(long started) { pendingCaptures++; lastSeen = started; }
-		private synchronized void captureFinished() { pendingCaptures = Math.max(0, pendingCaptures - 1); }
 	}
 
 	private static String eventId(EvidenceStore.Record record) { return record == null || record.metadata == null ? "unknown" : record.metadata.eventId; }

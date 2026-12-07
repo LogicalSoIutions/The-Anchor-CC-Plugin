@@ -13,6 +13,7 @@ import com.theanchor.events.CombatTierEventListener;
 import com.theanchor.events.LootEventListener;
 import com.theanchor.events.WeaponCreationEventListener;
 import com.theanchor.events.PetEventListener;
+import com.theanchor.events.RewardObservations;
 import com.theanchor.pb.PersonalBestService;
 import com.theanchor.progress.PlayerProgressService;
 import com.theanchor.service.AnchorDataService;
@@ -83,6 +84,7 @@ public class AnchorPlugin extends Plugin
 	@Inject private AnchorPanel panel;
 	@Inject private AnchorDataService data;
 	@Inject private BingoService bingo;
+	@Inject private RewardObservations rewardObservations;
 	@Inject private EvidenceStore evidence;
 	@Inject private EventPipeline pipeline;
 	@Inject private ImageCache imageCache;
@@ -134,7 +136,7 @@ public class AnchorPlugin extends Plugin
 		overlayManager.add(collectionLogSyncOverlay);
 		overlayManager.add(eventAlertOverlay);
 		overlayManager.add(bingoEventOverlay);
-		registered = Arrays.asList(parties, loot, weaponCreation, collectionLog, collectionLogSync, pets, combatTiers, pbs);
+		registered = Arrays.asList(parties, loot, weaponCreation, collectionLog, collectionLogSync, pets, combatTiers, pbs, rewardObservations);
 		data.addListener(connectionListener);
 		data.validate();
 		executor.execute(() -> evidence.pruneUploaded(config.retentionDays()));
@@ -274,7 +276,10 @@ public class AnchorPlugin extends Plugin
 	{
 		if (!featuresActive) return;
 		featuresActive = false;
-		clientThread.invoke(clanChatTeamTags::reset);
+		clientThread.invoke(() -> {
+			clanChatTeamTags.reset();
+			rewardObservations.reset();
+		});
 		weaponCreation.reset();
 		if (registered != null) for (Object listener : registered) eventBus.unregister(listener);
 		collectionLogRefreshButton.shutDown();

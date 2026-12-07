@@ -4,17 +4,21 @@ package com.theanchor.service;
 import com.theanchor.AnchorConfig;
 import com.theanchor.api.AnchorApiClient;
 import com.theanchor.model.AnchorModels;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import net.runelite.api.Client;
+import net.runelite.api.Player;
 import net.runelite.api.WorldType;
 
 @Singleton
@@ -30,6 +34,8 @@ public class BingoService
 	private volatile AnchorModels.BingoRules rules;
 	private volatile Set<Integer> itemIds = java.util.Collections.emptySet();
 	private volatile Set<Integer> bossIds = java.util.Collections.emptySet();
+	private long lastBossSourceAccount;
+	private int lastBossSourceWorld;
 	private volatile long lastBossSourceAt;
 
 	@Inject
@@ -48,6 +54,31 @@ public class BingoService
 		if (active == null || active.teamsByDiscordId == null || profile == null || profile.member == null
 			|| profile.member.discordId == null) return null;
 		return active.teamsByDiscordId.get(profile.member.discordId.trim());
+	}
+
+	public boolean canCapture()
+	{
+		AnchorModels.BingoEvent active = event;
+		AnchorModels.BingoRules activeRules = rules;
+		AnchorModels.BingoTeam team = currentTeam();
+		if (active == null || !active.active || activeRules == null || team == null
+			|| (active.eventId != null && !active.eventId.equals(activeRules.eventId))
+			|| isExcludedRaceWorld(activeRules)) return false;
+		Instant now = Instant.now();
+		try
+		{
+			if ((active.startsAt != null && now.isBefore(Instant.parse(active.startsAt)))
+				|| (active.endsAt != null && now.isAfter(Instant.parse(active.endsAt)))) return false;
+		}
+		catch (DateTimeParseException ignored) { return false; }
+		Player player = client.getLocalPlayer();
+		return player != null && player.getName() != null && (team.rsns == null
+			|| team.rsns.stream().anyMatch(name -> name != null && rsnKey(name).equals(rsnKey(player.getName()))));
+	}
+
+	private static String rsnKey(String name)
+	{
+		return name.toLowerCase(Locale.ROOT).replaceAll("[ _\u00a0]+", " ").trim();
 	}
 
 	public void refresh()
@@ -102,7 +133,7 @@ public class BingoService
 	public List<AnchorModels.Item> matchingItems(Integer bossId, String sourceName, List<AnchorModels.Item> items)
 	{
 		AnchorModels.BingoRules activeRules = rules;
-		if (event == null || activeRules == null || activeRules.triggers == null || items == null || isExcludedRaceWorld(activeRules))
+		if (activeRules == null || activeRules.triggers == null || items == null || !canCapture())
 			return java.util.Collections.emptyList();
 		Set<AnchorModels.Item> matches = new LinkedHashSet<>();
 		for (AnchorModels.Item item : items)
@@ -111,21 +142,22 @@ public class BingoService
 		return new ArrayList<>(matches);
 	}
 
-	public boolean shouldCaptureCollectionLog(List<AnchorModels.Item> items)
+	public boolean shouldCaptureCollectionLog(Integer bossId, String sourceName, List<AnchorModels.Item> items)
 	{
 		AnchorModels.BingoRules activeRules = rules;
-		if (event == null || activeRules == null || activeRules.triggers == null
-			|| !activeRules.triggers.bossCollectionLog || items == null || isExcludedRaceWorld(activeRules)) return false;
-		if (hasRecentBossSource()) return true;
-		for (AnchorModels.Item item : items) if (item != null && itemIds.contains(item.itemId)) return true;
+		if (activeRules == null || activeRules.triggers == null || items == null || !canCapture()) return false;
+		if (activeRules.triggers.bossCollectionLog && (isBossSource(bossId, sourceName) || hasRecentBossSource()))
+			return true;
+		if (activeRules.triggers.matchingItem || activeRules.triggers.bossCollectionLog)
+			for (AnchorModels.Item item : items)
+				if (item != null && itemIds.contains(item.itemId)) return true;
 		return false;
 	}
 
 	public boolean shouldCapturePet(Integer bossId, String sourceName, List<Integer> petItemIds)
 	{
 		AnchorModels.BingoRules activeRules = rules;
-		if (event == null || activeRules == null || activeRules.triggers == null
-			|| !activeRules.triggers.bossPet || isExcludedRaceWorld(activeRules)) return false;
+		if (activeRules == null || activeRules.triggers == null || !activeRules.triggers.bossPet || !canCapture()) return false;
 		if (isBossSource(bossId, sourceName)) return true;
 		if (hasRecentBossSource()) return true;
 		if (petItemIds != null) for (Integer itemId : petItemIds) if (itemId != null && itemIds.contains(itemId)) return true;
@@ -147,7 +179,12 @@ public class BingoService
 			lastBossSourceAt = 0;
 			return;
 		}
-		if (isBossSource(bossId, sourceName)) lastBossSourceAt = System.currentTimeMillis();
+		if (isBossSource(bossId, sourceName))
+		{
+			lastBossSourceAccount = client.getAccountHash();
+			lastBossSourceWorld = client.getWorld();
+			lastBossSourceAt = System.currentTimeMillis();
+		}
 	}
 
 	private boolean isExcludedRaceWorld(AnchorModels.BingoRules activeRules)
@@ -158,18 +195,8 @@ public class BingoService
 
 	private boolean hasRecentBossSource()
 	{
-		return lastBossSourceAt > 0 && System.currentTimeMillis() - lastBossSourceAt <= 10_000L;
-	}
-
-	public String eventType()
-	{
-		String type = rules == null || rules.evidence == null ? null : rules.evidence.eventType;
-		return type == null || type.isBlank() ? "bingo" : type.trim();
-	}
-
-	public boolean screenshotRequired()
-	{
-		return rules == null || rules.evidence == null || rules.evidence.screenshotRequired;
+		return lastBossSourceAt > 0 && System.currentTimeMillis() - lastBossSourceAt <= 10_000L
+			&& lastBossSourceAccount == client.getAccountHash() && lastBossSourceWorld == client.getWorld();
 	}
 
 	public boolean finalizeSubmission()

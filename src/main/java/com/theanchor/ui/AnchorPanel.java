@@ -1029,11 +1029,10 @@ public class AnchorPanel extends PluginPanel {
 					: "No submissions match this filter."));
 			return;
 		}
-		for (List<EvidenceStore.Record> group : submissionGroups(visible).values()) {
-			EvidenceStore.Record record = preferredRecord(group);
-			AnchorModels.EventStatus displayStatus = groupStatus(group);
+		for (EvidenceStore.Record record : visible) {
+			AnchorModels.EventStatus displayStatus = record.status;
 			JPanel card = card();
-			card.add(submissionHeading(record, displayStatus, group));
+			card.add(submissionHeading(record, displayStatus));
 			if (record.error != null)
 				card.add(wrappedMuted(record.error));
 			JSpinner party = new JSpinner(new SpinnerNumberModel(
@@ -1068,28 +1067,23 @@ public class AnchorPanel extends PluginPanel {
 				if (!memberNames.isEmpty())
 					card.add(wrappedMuted(memberNames));
 			}
-			if (displayStatus == AnchorModels.EventStatus.DRAFT && canFinalize(group)) {
+			if (displayStatus == AnchorModels.EventStatus.DRAFT) {
 				card.add(Box.createVerticalStrut(4));
 				card.add(label("Notes", false));
 				card.add(notes);
 			}
 			List<JButton> actionButtons = new java.util.ArrayList<>();
-			EvidenceStore.Record proofRecord = proofRecord(group, record);
-			if (proofRecord != null) {
+			if (record.screenshotPath != null && !record.screenshotPath.isBlank()) {
 				JButton proof = actionButton("View proof", false);
-				proof.addActionListener(e -> showProof(proofRecord));
+				proof.addActionListener(e -> showProof(record));
 				actionButtons.add(proof);
 			}
 			if (displayStatus == AnchorModels.EventStatus.FAILED || displayStatus == AnchorModels.EventStatus.PENDING) {
 				JButton retry = actionButton("Retry", true);
-				retry.addActionListener(e -> runSubmissionAction(() -> {
-					for (EvidenceStore.Record member : group)
-						if (member.status == AnchorModels.EventStatus.PENDING || member.status == AnchorModels.EventStatus.FAILED)
-							pipeline.upload(member, true);
-				}));
+				retry.addActionListener(e -> runSubmissionAction(() -> pipeline.upload(record, true)));
 				actionButtons.add(retry);
 			}
-			if (displayStatus == AnchorModels.EventStatus.DRAFT && canFinalize(group)) {
+			if (displayStatus == AnchorModels.EventStatus.DRAFT) {
 				JButton submit = actionButton("Submit", true);
 				submit.addActionListener(e -> {
 					int partySize = (Integer) party.getValue();
@@ -1102,11 +1096,8 @@ public class AnchorPanel extends PluginPanel {
 					String submissionNotes = notes.getText();
 					List<AnchorModels.PartyMember> partyMembers = partyMemberEditor == null ? List.of()
 							: partyMemberEditor.members();
-					runSubmissionAction(() -> {
-						for (EvidenceStore.Record member : group)
-							if (member.status == AnchorModels.EventStatus.DRAFT)
-								pipeline.updateAndSubmit(member, partySize, clanCount, nonClanCount, partyMembers, submissionNotes);
-					});
+					runSubmissionAction(() -> pipeline.updateAndSubmit(
+							record, partySize, clanCount, nonClanCount, partyMembers, submissionNotes));
 				});
 				actionButtons.add(submit);
 			}
@@ -1114,9 +1105,7 @@ public class AnchorPanel extends PluginPanel {
 			discard.addActionListener(e -> {
 				if (JOptionPane.showConfirmDialog(this, "Remove this local evidence?", "Discard",
 						JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION) {
-					runSubmissionAction(() -> {
-						for (EvidenceStore.Record member : group) evidence.deleteLocal(member.metadata.eventId);
-					});
+					runSubmissionAction(() -> evidence.deleteLocal(record.metadata.eventId));
 				}
 			});
 			actionButtons.add(discard);
@@ -1146,73 +1135,11 @@ public class AnchorPanel extends PluginPanel {
 		}.execute();
 	}
 
-	private static java.util.Map<String, List<EvidenceStore.Record>> submissionGroups(List<EvidenceStore.Record> records) {
-		java.util.Map<String, List<EvidenceStore.Record>> groups = new java.util.LinkedHashMap<>();
-		for (EvidenceStore.Record record : records) {
-			String groupId = EventPipeline.submissionGroupId(record);
-			String key = groupId == null ? "event:" + record.metadata.eventId : "group:" + groupId;
-			// Keep diary and PB status/actions independent, even for one encounter.
-			String type = record.metadata.eventType;
-			if ("diary".equals(type) || "personal_best".equals(type)) key += ':' + type;
-			groups.computeIfAbsent(key, ignored -> new java.util.ArrayList<>()).add(record);
-		}
-		return groups;
-	}
-
 	private static String submissionCategory(EvidenceStore.Record record) {
 		String type = record.metadata.eventType;
 		if ("diary".equals(type) || "personal_best".equals(type)) return type;
 		if ("loot".equals(type) || "bingo".equals(type) || "collection_log".equals(type) || "pet".equals(type)) return "loot";
 		return "other";
-	}
-
-	private static EvidenceStore.Record preferredRecord(List<EvidenceStore.Record> group) {
-		EvidenceStore.Record preferred = group.get(0);
-		for (EvidenceStore.Record record : group) {
-			if (eventPriority(record) < eventPriority(preferred)) preferred = record;
-		}
-		return preferred;
-	}
-
-	private static int eventPriority(EvidenceStore.Record record) {
-		String type = record == null || record.metadata == null ? null : record.metadata.eventType;
-		if ("bingo".equals(type)) return 0;
-		if ("loot".equals(type)) return 1;
-		if ("personal_best".equals(type)) return 2;
-		return 3;
-	}
-
-	private static AnchorModels.EventStatus groupStatus(List<EvidenceStore.Record> group) {
-		if (group == null || group.isEmpty()) return AnchorModels.EventStatus.PENDING;
-		for (AnchorModels.EventStatus candidate : new AnchorModels.EventStatus[] {
-			AnchorModels.EventStatus.FAILED, AnchorModels.EventStatus.PENDING, AnchorModels.EventStatus.UPLOADING,
-			AnchorModels.EventStatus.DRAFT, AnchorModels.EventStatus.REJECTED, AnchorModels.EventStatus.SUBMITTED,
-			AnchorModels.EventStatus.APPROVED }) {
-			for (EvidenceStore.Record record : group) if (record.status == candidate) return candidate;
-		}
-		return group.get(0).status;
-	}
-
-	private boolean canFinalize(List<EvidenceStore.Record> group) {
-		if (group == null || !config.autoSubmitEnabled()) return true;
-		for (EvidenceStore.Record record : group) {
-			if (record == null || record.metadata == null || record.metadata.context == null) continue;
-			// A locally-created draft can explicitly opt out of automatic
-			// submission while still being intended for manual submission.
-			if (record.metadata.details != null
-					&& Boolean.FALSE.equals(record.metadata.details.get("autoSubmit"))) continue;
-			Object value = record.metadata.context.get("finalizeSubmission");
-			if (Boolean.FALSE.equals(value) || "false".equalsIgnoreCase(String.valueOf(value))) return false;
-		}
-		return true;
-	}
-
-	private static EvidenceStore.Record proofRecord(List<EvidenceStore.Record> group, EvidenceStore.Record fallback) {
-		if (fallback != null && fallback.screenshotPath != null && !fallback.screenshotPath.isBlank()) return fallback;
-		if (group != null)
-			for (EvidenceStore.Record record : group)
-				if (record != null && record.screenshotPath != null && !record.screenshotPath.isBlank()) return record;
-		return null;
 	}
 
 	private static String partyMemberNames(AnchorModels.Party party) {
@@ -1325,15 +1252,14 @@ public class AnchorPanel extends PluginPanel {
 		}
 	}
 
-	private JPanel submissionHeading(EvidenceStore.Record record, AnchorModels.EventStatus displayStatus,
-			List<EvidenceStore.Record> group) {
+	private JPanel submissionHeading(EvidenceStore.Record record, AnchorModels.EventStatus displayStatus) {
 		JPanel heading = new JPanel(new BorderLayout(7, 0));
 		heading.setOpaque(false);
 		heading.setAlignmentX(Component.LEFT_ALIGNMENT);
 		JPanel text = verticalPanel();
 		text.setOpaque(false);
 		text.setOpaque(false);
-		text.add(sectionHeading(eventLabel(record, group)));
+		text.add(sectionHeading(eventLabel(record)));
 		text.add(Box.createVerticalStrut(2));
 		JLabel title = new JLabel(title(record));
 		title.setForeground(Color.WHITE);
@@ -1749,25 +1675,10 @@ public class AnchorPanel extends PluginPanel {
 		return panel;
 	}
 
-	private static String eventLabel(EvidenceStore.Record record, List<EvidenceStore.Record> group) {
+	private static String eventLabel(EvidenceStore.Record record) {
 		String type = record.metadata == null ? null : record.metadata.eventType;
 		if (type == null)
 			return "SUBMISSION";
-		java.util.Set<String> groupedTypes = new java.util.HashSet<>();
-		if (group != null)
-			for (EvidenceStore.Record member : group)
-				if (member != null && member.metadata != null && member.metadata.eventType != null)
-					groupedTypes.add(member.metadata.eventType);
-		if (groupedTypes.size() > 1) {
-			List<String> labels = new java.util.ArrayList<>();
-			if (groupedTypes.contains("bingo")) labels.add("BINGO");
-			if (groupedTypes.contains("loot")) labels.add("LOOT");
-			if (groupedTypes.contains("personal_best")) labels.add("PB");
-			for (String groupedType : groupedTypes)
-				if (!"bingo".equals(groupedType) && !"loot".equals(groupedType) && !"personal_best".equals(groupedType))
-					labels.add(groupedType.replace('_', ' ').toUpperCase(Locale.ROOT));
-			return String.join("+", labels);
-		}
 		switch (type) {
 			case "bingo":
 				return "BINGO";

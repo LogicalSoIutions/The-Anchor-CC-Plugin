@@ -52,11 +52,27 @@ public class EvidenceStore
 	public synchronized void writeRecord(Record record) throws IOException
 	{
 		Filepath outbox = root.joinSegment("outbox"); outbox.createDirectories();
-		Filepath target = outbox.joinSegment(record.metadata.eventId + ".json"); Filepath temp = outbox.joinSegment(target.getFileName() + ".tmp");
+		Filepath target = recordPath(record.metadata.eventId);
+		Filepath temp = outbox.joinSegment(target.getFileName() + ".tmp");
 		String json = "diary".equals(record.metadata.eventType)
 			? gson.newBuilder().serializeNulls().create().toJson(record) : gson.toJson(record);
 		temp.write(json);
 		temp.moveTo(target, StandardCopyOption.REPLACE_EXISTING);
+	}
+
+	public synchronized Record record(String eventId)
+	{
+		return read(recordPath(eventId));
+	}
+
+	public synchronized void updateRecord(Record record) throws IOException
+	{
+		if (recordPath(record.metadata.eventId).isFile()) writeRecord(record);
+	}
+
+	private Filepath recordPath(String eventId)
+	{
+		return root.joinSegment("outbox").joinSegment(eventId + ".json");
 	}
 
 	public synchronized List<Record> records()
@@ -77,14 +93,25 @@ public class EvidenceStore
 
 	public synchronized void deleteLocal(String eventId)
 	{
-		Record record = read(root.joinSegment("outbox").joinSegment(eventId + ".json"));
+		Record record = record(eventId);
 		try
 		{
-			Filepath screenshot = record == null ? null : screenshot(record);
-			if (screenshot != null) screenshot.deleteIfExists();
-			root.joinSegment("outbox").joinSegment(eventId + ".json").deleteIfExists();
+			recordPath(eventId).deleteIfExists();
+			Filepath proof = record == null ? null : screenshot(record);
+			if (proof != null && records().stream().noneMatch(other -> referencesProof(other, proof)))
+				proof.deleteIfExists();
 		}
 		catch (IOException ignored) { }
+	}
+
+	private boolean referencesProof(Record record, Filepath proof)
+	{
+		try
+		{
+			Filepath other = screenshot(record);
+			return other != null && other.equals(proof);
+		}
+		catch (IOException | IllegalArgumentException ignored) { return false; }
 	}
 
 	/** Resolve both relative references and absolute references saved before directory migration. */
