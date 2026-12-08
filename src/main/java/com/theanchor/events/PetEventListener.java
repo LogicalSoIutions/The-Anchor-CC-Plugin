@@ -21,6 +21,7 @@ import net.runelite.api.ItemComposition;
 import net.runelite.api.NPC;
 import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.GameTick;
+import net.runelite.api.gameval.ItemID;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.util.Text;
@@ -30,7 +31,10 @@ import net.runelite.http.api.item.ItemPrice;
 public class PetEventListener
 {
 	private static final Pattern PATTERN = Pattern.compile("^You (?:have a funny feeling like you(?:'|’)re being followed(?: by (.+?))?|have a funny feeling like you would have been followed|feel something weird sneaking into your backpack)(?:\\s*:\\s*(.+?))?[.!…]*$", Pattern.CASE_INSENSITIVE);
-	private static final Pattern NAMED_PET_PATTERN = Pattern.compile("^(?:[^\\w\\s]*)?(?<user>[\\w\\s]+?) (?:has a funny feeling like .+? (?:would have been followed|being followed)|feels something weird sneaking into .+? backpack):\\s*(?<pet>.+?)(?:\\s+at\\s+.+?)?(?:\\s+from\\s+.+?)?[.!…]*$", Pattern.CASE_INSENSITIVE);
+	private static final Pattern NAMED_PET_PATTERN = Pattern.compile(
+		"^[^\\w\\s]*(?<user>[\\w\\s]+?)\\s+(?:has a funny feeling like\\s+(?:.+?\\s+)?(?:would have been followed|being followed)"
+			+ "|feels something weird sneaking into\\s+(?:.+?\\s+)?backpack):\\s*(?<pet>.+?)(?:\\s+at\\s+.+?)?(?:\\s+from\\s+.+?)?[.!…]*$",
+		Pattern.CASE_INSENSITIVE);
 	private static final Pattern UNTRADEABLE_DROP_PATTERN = Pattern.compile("^Untradeable drop:\\s*(.+?)(?:\\s+(?:\\(\\d+\\)|\\[\\d+\\]))?[.!…]*$", Pattern.CASE_INSENSITIVE);
 	private static final Pattern COLLECTION_LOG_PATTERN = Pattern.compile("New item added to your collection log:\\s*(.+)", Pattern.CASE_INSENSITIVE);
 	private static final Pattern KILL_COUNT_PATTERN = Pattern.compile("^Your (.+?) (?:kill|chest|completion) count is: [\\d,]+[.!]?$", Pattern.CASE_INSENSITIVE);
@@ -69,7 +73,7 @@ public class PetEventListener
 		boolean gameMessage = event.getType() == ChatMessageType.GAMEMESSAGE || event.getType() == ChatMessageType.SPAM;
 		boolean clanMessage = isClanNotification(event.getType());
 		if (!gameMessage && !clanMessage) return;
-		String message = Text.removeTags(event.getMessage()).replace('\u00a0', ' ').trim();
+		String message = cleanChatMessage(event.getMessage());
 		Matcher killMatcher = KILL_COUNT_PATTERN.matcher(message);
 		if (gameMessage && killMatcher.matches())
 		{
@@ -173,6 +177,7 @@ public class PetEventListener
 	static String extractPetName(String message)
 	{
 		if (message == null) return null;
+		message = cleanChatMessage(message);
 		Matcher matcher = PATTERN.matcher(message);
 		if (matcher.find())
 		{
@@ -240,8 +245,13 @@ public class PetEventListener
 	private boolean isLocalPlayer(String username)
 	{
 		if (username == null || client.getLocalPlayer() == null || client.getLocalPlayer().getName() == null) return false;
-		String cleaned = username.replaceFirst("^[^\\w\\s]+", "").trim();
-		return cleaned.equalsIgnoreCase(client.getLocalPlayer().getName().replace('\u00a0', ' ').trim());
+		return username.trim().equalsIgnoreCase(cleanChatMessage(client.getLocalPlayer().getName()));
+	}
+
+	private static String cleanChatMessage(String message)
+	{
+		// Clan broadcasts may contain a replacement character in place of an RSN space.
+		return Text.removeTags(message).replace('\u00a0', ' ').replace('\ufffd', ' ').trim();
 	}
 
 	static boolean isClanNotification(ChatMessageType type)
@@ -279,6 +289,12 @@ public class PetEventListener
 		if (itemManager == null || petName == null || petName.isBlank() || "Unknown pet".equals(petName)) return result;
 		try
 		{
+			// The GE price search can omit untradeable pets.
+			if ("Heron".equalsIgnoreCase(petName))
+			{
+				result.add(petItem(ItemID.SKILLPETFISH, itemManager.getItemComposition(ItemID.SKILLPETFISH)));
+				return result;
+			}
 			List<ItemPrice> matches = itemManager.search(petName);
 			if (matches == null) return result;
 			for (ItemPrice match : matches)
@@ -286,17 +302,22 @@ public class PetEventListener
 				ItemComposition composition = itemManager.getItemComposition(match.getId());
 				if (composition == null || !petName.equalsIgnoreCase(composition.getName())
 					|| composition.getNote() != -1) continue;
-				AnchorModels.Item item = new AnchorModels.Item();
-				item.itemId = match.getId();
-				item.name = composition.getName();
-				item.quantity = 1;
-				item.tradeable = composition.isTradeable();
-				item.stackable = composition.isStackable();
-				result.add(item);
+				result.add(petItem(match.getId(), composition));
 				break;
 			}
 		}
 		catch (RuntimeException ignored) { }
 		return result;
+	}
+
+	private static AnchorModels.Item petItem(int itemId, ItemComposition composition)
+	{
+		AnchorModels.Item item = new AnchorModels.Item();
+		item.itemId = itemId;
+		item.name = composition.getName();
+		item.quantity = 1;
+		item.tradeable = composition.isTradeable();
+		item.stackable = composition.isStackable();
+		return item;
 	}
 }

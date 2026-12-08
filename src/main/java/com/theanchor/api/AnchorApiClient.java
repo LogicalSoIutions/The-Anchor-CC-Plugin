@@ -9,6 +9,7 @@ import com.google.gson.JsonObject;
 import com.theanchor.AnchorConfig;
 import com.theanchor.model.AnchorModels;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -16,6 +17,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.ScheduledExecutorService;
 import javax.inject.Inject;
@@ -38,7 +40,7 @@ public class AnchorApiClient
 {
 	public static final String ANCHOR_ORIGIN = "https://the-anchor.cc";
 	private static final Logger log = LoggerFactory.getLogger(AnchorApiClient.class);
-	public static final String PLUGIN_VERSION = "1.1.1";
+	public static final String PLUGIN_VERSION = loadPluginVersion();
 	private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
 	private final OkHttpClient http;
 	private final Gson gson;
@@ -47,6 +49,26 @@ public class AnchorApiClient
 	private final ScheduledExecutorService executor;
 	private final Filepath requestJournal;
 	private final Object requestJournalLock = new Object();
+
+	private static String loadPluginVersion()
+	{
+		try (InputStream stream = AnchorApiClient.class.getResourceAsStream("/com/theanchor/runelite-plugin.properties"))
+		{
+			if (stream != null)
+			{
+				Properties properties = new Properties();
+				properties.load(stream);
+				String version = properties.getProperty("version", "").trim();
+				if (!version.isEmpty()) return version;
+			}
+			log.warn("The Anchor plugin version is missing from the packaged properties");
+		}
+		catch (IOException error)
+		{
+			log.warn("Could not read The Anchor plugin version", error);
+		}
+		return "unknown";
+	}
 
 	@Inject
 	public AnchorApiClient(OkHttpClient http, Gson gson, AnchorConfig config, ScheduledExecutorService executor,
