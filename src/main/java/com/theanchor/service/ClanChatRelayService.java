@@ -37,6 +37,9 @@ import net.runelite.api.clan.ClanMember;
 import net.runelite.api.clan.ClanSettings;
 import net.runelite.api.clan.ClanTitle;
 import net.runelite.api.events.ChatMessage;
+import net.runelite.api.events.ScriptPostFired;
+import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.widgets.Widget;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.chat.ChatMessageBuilder;
 import net.runelite.client.chat.ChatMessageManager;
@@ -55,6 +58,9 @@ public class ClanChatRelayService
 	static final String CLAN_NAME = "The Anchor";
 	static final String DISCORD_SENDER = "Discord";
 
+	private static final int CHAT_BUILDER_SCRIPT = 84;
+	private static final int CHAT_WIDGETS_PER_LINE = 4;
+	private static final String DISCORD_NAME_MARKER = "<col=000000></col>";
 	private static final long INITIAL_RECONNECT_MS = 1_000L;
 	private static final long NORMAL_EOF_RECONNECT_MS = 250L;
 	private static final long MAX_RECONNECT_MS = 30_000L;
@@ -176,6 +182,17 @@ public class ClanChatRelayService
 					return false;
 				}
 				payload.commandResult = resolved;
+				if (resolved != null && (formattedMessage.regionMatches(true, 0, "!log ", 0, 5)
+					|| formattedMessage.regionMatches(true, 0, "!clog ", 0, 6)))
+				{
+					CollectionLogChatImage.Result grid = CollectionLogChatImage.capture(
+						node.getRuneLiteFormatMessage(), client.getModIcons());
+					if (grid != null)
+					{
+						payload.commandResult = grid.getSummary();
+						payload.commandImage = grid.getPng();
+					}
+				}
 				sendOutbound(payload);
 				return true;
 			});
@@ -469,9 +486,6 @@ public class ClanChatRelayService
 		String author = sanitizeChatText(msg.author);
 		if (author.isEmpty()) author = DISCORD_SENDER;
 
-		String role = sanitizeChatText(msg.role);
-		String displayAuthor = role.isEmpty() ? author : "[" + role + "] " + author;
-
 		Color color = config.discordChatColor();
 		if (color == null) color = new Color(88, 101, 242);
 
@@ -482,9 +496,32 @@ public class ClanChatRelayService
 		chatMessageManager.queue(QueuedMessage.builder()
 			.type(ChatMessageType.CLAN_CHAT)
 			.sender(DISCORD_SENDER)
-			.name(Text.escapeJagex(displayAuthor))
+			.name(Text.escapeJagex(author) + DISCORD_NAME_MARKER)
 			.runeLiteFormattedMessage(formatted)
 			.build());
+	}
+
+	public void onScriptPostFired(ScriptPostFired event)
+	{
+		if (event.getScriptId() != CHAT_BUILDER_SCRIPT) return;
+		Widget chat = client.getWidget(InterfaceID.Chatbox.SCROLLAREA);
+		if (chat == null) return;
+
+		// ChatBuilder uses four widgets per line: name, body, channel, and rank.
+		Widget[] lines = chat.getChildren();
+		if (lines == null) return;
+		for (int index = 0; index + CHAT_WIDGETS_PER_LINE <= lines.length; index += CHAT_WIDGETS_PER_LINE)
+		{
+			Widget name = lines[index];
+			Widget channel = lines[index + 2];
+			Widget rankIcon = lines[index + 3];
+			if (name != null && channel != null && rankIcon != null
+				&& name.getText().contains(DISCORD_NAME_MARKER)
+				&& ("[" + DISCORD_SENDER + "]").equals(Text.removeTags(channel.getText())))
+			{
+				rankIcon.setSpriteId(-1);
+			}
+		}
 	}
 
 	private void sendOutbound(AnchorModels.ClanChatRelayRequest payload)

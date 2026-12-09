@@ -49,6 +49,7 @@ import net.runelite.api.GameState;
 import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
+import net.runelite.api.events.ScriptPostFired;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.EventBus;
@@ -216,6 +217,11 @@ public class AnchorPlugin extends Plugin
 			clanChatRelay.onChatMessage(event);
 			clanChatTeamTags.onChatMessage(event.getMessageNode());
 		}
+	}
+
+	@Subscribe public void onScriptPostFired(ScriptPostFired event)
+	{
+		clanChatRelay.onScriptPostFired(event);
 	}
 
 	@Subscribe public void onConfigChanged(ConfigChanged event)

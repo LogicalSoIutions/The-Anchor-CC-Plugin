@@ -534,6 +534,7 @@ public final class AnchorModels
 		public String rawMessage;
 		public String message;
 		public String commandResult;
+		public String commandImage;
 		public Integer combatAchievementId;
 		public int sequence;
 		public String capturedAt;
