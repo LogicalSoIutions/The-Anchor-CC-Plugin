@@ -521,4 +521,32 @@ public final class AnchorModels
 		public int obtained;
 		public int total;
 	}
+
+	public static final class ClanChatRelayRequest
+	{
+		public int schemaVersion = 1;
+		public String clanName;
+		public String messageType;
+		public String author;
+		public String clanRank;
+		public Integer clanRankId;
+		public List<Integer> accountBadges = new ArrayList<>();
+		public String rawMessage;
+		public String message;
+		public String commandResult;
+		public Integer combatAchievementId;
+		public int sequence;
+		public String capturedAt;
+		public int world;
+		public PlayerIdentity reporter;
+	}
+
+	public static final class DiscordClanChatMessage
+	{
+		public String id;
+		public String author;
+		public String role;
+		public String content;
+		public String sentAt;
+	}
 }

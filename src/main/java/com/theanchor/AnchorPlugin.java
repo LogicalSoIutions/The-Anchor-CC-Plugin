@@ -18,6 +18,7 @@ import com.theanchor.pb.PersonalBestService;
 import com.theanchor.progress.PlayerProgressService;
 import com.theanchor.service.AnchorDataService;
 import com.theanchor.service.BingoService;
+import com.theanchor.service.ClanChatRelayService;
 import com.theanchor.service.EventAlertService;
 import com.theanchor.service.ImageCache;
 import com.theanchor.service.PartyTracker;
@@ -98,6 +99,7 @@ public class AnchorPlugin extends Plugin
 	@Inject private ClanWorldSorter clanWorldSorter;
 	@Inject private ClanMemberNotes clanMemberNotes;
 	@Inject private ClanChatTeamTags clanChatTeamTags;
+	@Inject private ClanChatRelayService clanChatRelay;
 	@Inject private EventAlertService eventAlerts;
 	@Inject private EventAlertOverlay eventAlertOverlay;
 	@Inject private BingoEventOverlay bingoEventOverlay;
@@ -167,6 +169,7 @@ public class AnchorPlugin extends Plugin
 		overlayManager.remove(eventAlertOverlay);
 		overlayManager.remove(bingoEventOverlay);
 		eventAlerts.resetStateForWorldHopOrLogin();
+		clanChatRelay.resetState();
 		bingo.clear();
 		activePlayerName = null;
 		firstConnectionSyncedAccount = null;
@@ -180,6 +183,7 @@ public class AnchorPlugin extends Plugin
 			|| event.getGameState() == GameState.CONNECTION_LOST)
 		{
 			eventAlerts.resetStateForWorldHopOrLogin();
+			clanChatRelay.resetState();
 			clanChatTeamTags.reset();
 		}
 		if (event.getGameState() == GameState.LOGGED_IN) tryOnLoggedIn();
@@ -200,13 +204,18 @@ public class AnchorPlugin extends Plugin
 		if (featuresActive)
 		{
 			eventAlerts.onGameTick();
+			clanChatRelay.onGameTick();
 			clanChatTeamTags.onGameTick();
 		}
 	}
 
 	@Subscribe public void onChatMessage(ChatMessage event)
 	{
-		if (featuresActive) clanChatTeamTags.onChatMessage(event.getMessageNode());
+		if (featuresActive)
+		{
+			clanChatRelay.onChatMessage(event);
+			clanChatTeamTags.onChatMessage(event.getMessageNode());
+		}
 	}
 
 	@Subscribe public void onConfigChanged(ConfigChanged event)
@@ -214,9 +223,10 @@ public class AnchorPlugin extends Plugin
 		if (!AnchorConfig.GROUP.equals(event.getGroup())) return;
 		switch (event.getKey())
 		{
-			case "authenticationCode": firstConnectionSyncedAccount = null; data.validate(); updateFeatureActivation(); break;
+			case "authenticationCode": firstConnectionSyncedAccount = null; clanChatRelay.resetState(); data.validate(); updateFeatureActivation(); break;
 			case "animatedBanner": panel.refreshBanner(); break;
 			case "eventAlerts": eventAlerts.resetStateForWorldHopOrLogin(); break;
+			case "clanChatRelayFromDiscord": clanChatRelay.resetState(); break;
 			case "eventChatOverride": clientThread.invoke(clanChatTeamTags::reset); break;
 			case "refreshProfile": if (Boolean.parseBoolean(event.getNewValue())) { refreshCurrentPlayer(); resetAction(event.getKey()); } break;
 			case "retryOutbox": if (Boolean.parseBoolean(event.getNewValue())) { if (featuresActive) pipeline.retryAll(); resetAction(event.getKey()); } break;
@@ -286,6 +296,7 @@ public class AnchorPlugin extends Plugin
 		collectionLogAutoSync.shutDown();
 		firstConnectionSyncedAccount = null;
 		eventAlerts.resetStateForWorldHopOrLogin();
+		clanChatRelay.resetState();
 		bingo.clear();
 	}
 

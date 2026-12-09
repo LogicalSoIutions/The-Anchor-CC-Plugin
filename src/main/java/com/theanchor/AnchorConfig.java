@@ -26,7 +26,10 @@ public interface AnchorConfig extends Config
 	@ConfigSection(name = "Bingo Overlay", description = "Active bingo event overlay", position = 4)
 	String BINGO_OVERLAY = "bingoOverlay";
 
-	@ConfigSection(name = "Testing", description = "Debugging and diagnostics for The Anchor", position = 5)
+	@ConfigSection(name = "Clan Chat Relay", description = "Two-way clan chat bridge between OSRS and The Anchor Discord", position = 5)
+	String CLAN_CHAT_RELAY = "clanChatRelay";
+
+	@ConfigSection(name = "Testing", description = "Debugging and diagnostics for The Anchor", position = 6)
 	String TESTING = "testing";
 
 	@ConfigItem(keyName = "authenticationCode", name = "Authentication code",
@@ -108,6 +111,21 @@ public interface AnchorConfig extends Config
 		description = "Choose the text color used by the active event overlay",
 		section = BINGO_OVERLAY, position = 1)
 	default Color bingoOverlayTextColor() { return Color.WHITE; }
+
+	@ConfigItem(keyName = "clanChatRelayToDiscord", name = "Relay clan chat to Discord",
+		description = "Send The Anchor clan chat messages and broadcasts to The Anchor server for Discord relay",
+		section = CLAN_CHAT_RELAY, position = 0)
+	default boolean clanChatRelayToDiscord() { return true; }
+
+	@ConfigItem(keyName = "clanChatRelayFromDiscord", name = "Show Discord chat in-game",
+		description = "Display messages from The Anchor Discord clan chat bridge inside your in-game Clan Chat tab",
+		section = CLAN_CHAT_RELAY, position = 1)
+	default boolean clanChatRelayFromDiscord() { return true; }
+
+	@ConfigItem(keyName = "discordChatColor", name = "Discord chat color",
+		description = "Text color used for Discord messages displayed in the Clan Chat tab",
+		section = CLAN_CHAT_RELAY, position = 2)
+	default Color discordChatColor() { return new Color(88, 101, 242); }
 
 	@ConfigItem(keyName = "debugRequestJournal", name = "Debug request journal",
 		description = "Write detailed API request and response JSONL to the The Anchor debug folder (testing only)",

@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import javax.inject.Inject;
 import javax.inject.Named;
 import javax.inject.Singleton;
@@ -43,6 +44,7 @@ public class AnchorApiClient
 	public static final String PLUGIN_VERSION = loadPluginVersion();
 	private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
 	private final OkHttpClient http;
+	private final OkHttpClient streamHttp;
 	private final Gson gson;
 	private final AnchorConfig config;
 	private final String origin;
@@ -88,6 +90,12 @@ public class AnchorApiClient
 		ScheduledExecutorService executor, Filepath requestJournal)
 	{
 		this.http = http.newBuilder().followRedirects(false).followSslRedirects(false).build();
+		this.streamHttp = http.newBuilder()
+			.followRedirects(false)
+			.followSslRedirects(false)
+			.readTimeout(45, TimeUnit.SECONDS)
+			.callTimeout(0, TimeUnit.MILLISECONDS)
+			.build();
 		this.gson = gson;
 		this.config = config;
 		this.origin = origin.replaceAll("/+$", "");
@@ -230,6 +238,23 @@ public class AnchorApiClient
 	public void getSubmissions(String player, ResultCallback<AnchorModels.SubmissionSummary[]> callback)
 	{
 		get("/api/runelite/submissions?player=" + encode(player), true, AnchorModels.SubmissionSummary[].class, callback);
+	}
+
+	public void relayClanChat(AnchorModels.ClanChatRelayRequest request, ResultCallback<Map> callback)
+	{
+		postJson("/api/runelite/clan-chat", request, Map.class, callback);
+	}
+
+	public Call openClanChatStream(String lastEventId)
+	{
+		Request.Builder builder = newRequest("/api/runelite/clan-chat/stream", true)
+			.header("Accept", "text/event-stream")
+			.header("Cache-Control", "no-cache");
+		if (lastEventId != null && !lastEventId.isBlank())
+		{
+			builder.header("Last-Event-ID", lastEventId.trim());
+		}
+		return streamHttp.newCall(builder.get().build());
 	}
 
 	private <T> void get(String path, boolean authenticated, Class<T> type, ResultCallback<T> callback)
