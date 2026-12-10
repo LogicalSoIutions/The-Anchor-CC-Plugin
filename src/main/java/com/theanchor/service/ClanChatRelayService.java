@@ -22,6 +22,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -47,6 +49,7 @@ import net.runelite.client.chat.QueuedMessage;
 import net.runelite.client.game.ChatIconManager;
 import net.runelite.client.util.Text;
 import okhttp3.Call;
+import okhttp3.Callback;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 import okio.BufferedSource;
@@ -90,6 +93,7 @@ public class ClanChatRelayService
 	private final Gson gson;
 	private final AnchorApiClient api;
 	private final AnchorConfig config;
+	private final ScheduledExecutorService executor;
 
 	private final Object stateLock = new Object();
 	private final Map<String, SequenceEntry> recentOutbound = new LinkedHashMap<>();
@@ -98,12 +102,13 @@ public class ClanChatRelayService
 	private int generation;
 	private String lastEventId;
 	private boolean authRejected;
-	private Thread streamThread;
 	private Call activeCall;
+	private ScheduledFuture<?> pendingReconnect;
 
 	@Inject
 	public ClanChatRelayService(Client client, ClientThread clientThread, ChatIconManager chatIconManager,
-		ChatMessageManager chatMessageManager, Gson gson, AnchorApiClient api, AnchorConfig config)
+		ChatMessageManager chatMessageManager, Gson gson, AnchorApiClient api, AnchorConfig config,
+		ScheduledExecutorService executor)
 	{
 		this.client = client;
 		this.clientThread = clientThread;
@@ -112,6 +117,7 @@ public class ClanChatRelayService
 		this.gson = gson;
 		this.api = api;
 		this.config = config;
+		this.executor = executor;
 	}
 
 	/**
@@ -224,7 +230,7 @@ public class ClanChatRelayService
 	public void resetState()
 	{
 		Call callToCancel;
-		Thread threadToInterrupt;
+		ScheduledFuture<?> reconnectToCancel;
 		synchronized (stateLock)
 		{
 			generation++;
@@ -233,20 +239,20 @@ public class ClanChatRelayService
 			recentOutbound.clear();
 			callToCancel = activeCall;
 			activeCall = null;
-			threadToInterrupt = streamThread;
-			streamThread = null;
+			reconnectToCancel = pendingReconnect;
+			pendingReconnect = null;
 		}
 		if (callToCancel != null) callToCancel.cancel();
-		if (threadToInterrupt != null) threadToInterrupt.interrupt();
+		if (reconnectToCancel != null) reconnectToCancel.cancel(false);
 	}
 
 	private void stopStream()
 	{
 		Call callToCancel;
-		Thread threadToInterrupt;
+		ScheduledFuture<?> reconnectToCancel;
 		synchronized (stateLock)
 		{
-			if (streamThread == null && activeCall == null && lastEventId == null && !authRejected)
+			if (activeCall == null && pendingReconnect == null && lastEventId == null && !authRejected)
 			{
 				return;
 			}
@@ -255,56 +261,54 @@ public class ClanChatRelayService
 			authRejected = false;
 			callToCancel = activeCall;
 			activeCall = null;
-			threadToInterrupt = streamThread;
-			streamThread = null;
+			reconnectToCancel = pendingReconnect;
+			pendingReconnect = null;
 		}
 		if (callToCancel != null) callToCancel.cancel();
-		if (threadToInterrupt != null) threadToInterrupt.interrupt();
+		if (reconnectToCancel != null) reconnectToCancel.cancel(false);
 	}
 
 	private void ensureStreamStarted()
 	{
+		final int streamGeneration;
 		synchronized (stateLock)
 		{
-			if (authRejected) return;
-			if (streamThread != null && streamThread.isAlive()) return;
-			final int streamGeneration = generation;
-			Thread worker = new Thread(() -> runStreamLoop(streamGeneration), "anchor-clan-chat-stream");
-			worker.setDaemon(true);
-			streamThread = worker;
-			worker.start();
+			if (authRejected || activeCall != null || pendingReconnect != null) return;
+			streamGeneration = generation;
 		}
+		openStream(streamGeneration, INITIAL_RECONNECT_MS);
 	}
 
-	private void runStreamLoop(int streamGeneration)
+	private void openStream(int streamGeneration, long backoffMs)
 	{
-		long backoffMs = INITIAL_RECONNECT_MS;
-		try
+		Call call;
+		synchronized (stateLock)
 		{
-			while (isCurrentGeneration(streamGeneration) && !Thread.currentThread().isInterrupted())
+			if (streamGeneration != generation || authRejected || activeCall != null) return;
+			pendingReconnect = null;
+			call = api.openClanChatStream(lastEventId);
+			activeCall = call;
+		}
+
+		call.enqueue(new Callback()
+		{
+			@Override
+			public void onFailure(Call failedCall, IOException e)
 			{
-				String resumeId;
-				synchronized (stateLock)
-				{
-					if (streamGeneration != generation || authRejected) return;
-					resumeId = lastEventId;
-				}
+				clearActiveCall(failedCall);
+				if (!isCurrentGeneration(streamGeneration) || failedCall.isCanceled()) return;
+				log.debug("Discord clan chat stream disconnected: {}", e.getMessage());
+				scheduleReconnect(streamGeneration, backoffMs, Math.min(MAX_RECONNECT_MS, backoffMs * 2));
+			}
 
-				Call call = api.openClanChatStream(resumeId);
-				synchronized (stateLock)
+			@Override
+			public void onResponse(Call responseCall, Response response)
+			{
+				long delayMs = backoffMs;
+				long nextBackoffMs = backoffMs;
+				try (Response res = response)
 				{
-					if (streamGeneration != generation)
-					{
-						call.cancel();
-						return;
-					}
-					activeCall = call;
-				}
-
-				long sleepMs = backoffMs;
-				try (Response response = call.execute())
-				{
-					int code = response.code();
+					int code = res.code();
 					if (code == 401 || code == 403)
 					{
 						log.warn("Discord clan chat stream rejected with HTTP {}; pausing until auth changes", code);
@@ -314,52 +318,53 @@ public class ClanChatRelayService
 						}
 						return;
 					}
-					ResponseBody body = response.body();
-					if (!response.isSuccessful() || body == null)
+					ResponseBody body = res.body();
+					if (!res.isSuccessful() || body == null)
 					{
 						log.debug("Discord clan chat stream failed with HTTP {}", code);
-						backoffMs = Math.min(MAX_RECONNECT_MS, backoffMs * 2);
+						nextBackoffMs = Math.min(MAX_RECONNECT_MS, backoffMs * 2);
 					}
 					else
 					{
-						backoffMs = INITIAL_RECONNECT_MS;
 						long retryHint = readSseStream(streamGeneration, body.source());
-						sleepMs = retryHint > 0 ? retryHint : NORMAL_EOF_RECONNECT_MS;
+						delayMs = retryHint > 0 ? retryHint : NORMAL_EOF_RECONNECT_MS;
+						nextBackoffMs = INITIAL_RECONNECT_MS;
 					}
 				}
 				catch (IOException e)
 				{
-					if (!isCurrentGeneration(streamGeneration) || call.isCanceled()) return;
+					if (!isCurrentGeneration(streamGeneration) || responseCall.isCanceled()) return;
 					log.debug("Discord clan chat stream disconnected: {}", e.getMessage());
-					sleepMs = backoffMs;
-					backoffMs = Math.min(MAX_RECONNECT_MS, backoffMs * 2);
+					delayMs = backoffMs;
+					nextBackoffMs = Math.min(MAX_RECONNECT_MS, backoffMs * 2);
 				}
 				finally
 				{
-					synchronized (stateLock)
-					{
-						if (activeCall == call) activeCall = null;
-					}
+					clearActiveCall(responseCall);
 				}
 
-				if (!isCurrentGeneration(streamGeneration)) return;
-				try
-				{
-					Thread.sleep(sleepMs);
-				}
-				catch (InterruptedException e)
-				{
-					Thread.currentThread().interrupt();
-					return;
-				}
+				scheduleReconnect(streamGeneration, delayMs, nextBackoffMs);
 			}
-		}
-		finally
+		});
+	}
+
+	private void clearActiveCall(Call call)
+	{
+		synchronized (stateLock)
 		{
-			synchronized (stateLock)
-			{
-				if (streamThread == Thread.currentThread()) streamThread = null;
-			}
+			if (activeCall == call) activeCall = null;
+		}
+	}
+
+	private void scheduleReconnect(int streamGeneration, long delayMs, long nextBackoffMs)
+	{
+		synchronized (stateLock)
+		{
+			if (streamGeneration != generation || authRejected || activeCall != null || pendingReconnect != null) return;
+			pendingReconnect = executor.schedule(
+				() -> openStream(streamGeneration, nextBackoffMs),
+				delayMs,
+				TimeUnit.MILLISECONDS);
 		}
 	}
 
