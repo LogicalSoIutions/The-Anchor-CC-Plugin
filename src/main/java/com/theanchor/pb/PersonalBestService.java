@@ -48,6 +48,13 @@ public class PersonalBestService
 	private static final String GROUP = "personalbest";
 	private static final Pattern RECORD = Pattern.compile("^Fastest (?<descriptor>.+): (?<value>-|[0-9:]+(?:\\.[0-9]+)?)$");
 	private static final Pattern TEAM = Pattern.compile("(\\d+)\\+? player", Pattern.CASE_INSENSITIVE);
+	private static final Pattern ARCHIVE_COMPLETION = Pattern.compile(
+		"^(?:The )?Fractured Archive: Total completion time: (?<time>[0-9:]+(?:\\.[0-9]+)?)"
+			+ "(?: \\(new personal best\\)|\\. Personal best: (?<best>[0-9:]+(?:\\.[0-9]+)?))\\.?$",
+		Pattern.CASE_INSENSITIVE);
+	private static final Pattern TZHAAR_KILL_COUNT = Pattern.compile(
+		"^Your (?<boss>TzTok-Jad|TzKal-Zuk) kill count is: [0-9,]+\\.?$",
+		Pattern.CASE_INSENSITIVE);
 	private static final Pattern NEW_PB_DURATION = Pattern.compile(
 		"^(?:(?<activity>Corrupted challenge|Colosseum) )?Duration:?\\s*(?<time>[0-9:]+(?:\\.[0-9]+)?)\\.?\\s*\\(new personal best\\)\\.?$",
 		Pattern.CASE_INSENSITIVE);
@@ -100,8 +107,7 @@ public class PersonalBestService
 		String message = PvmChat.normalizeCompletionMessage(event.getMessage());
 		if (syncArchiveBest(message)) return;
 
-		String activity = PvmChat.specialActivityFromKillCount(message);
-		if (activity == null) activity = PvmChat.specialActivityFromCompletion(message);
+		String activity = tzhaarActivityFromKillCount(message);
 		if (activity != null)
 		{
 			pendingSpecialActivity = activity;
@@ -111,11 +117,7 @@ public class PersonalBestService
 
 		Matcher duration = NEW_PB_DURATION.matcher(message);
 		Double seconds = newPersonalBestDuration(duration);
-		if (seconds == null)
-		{
-			if (PvmChat.observedActivityDuration(message) != null) pendingSpecialActivity = null;
-			return;
-		}
+		if (seconds == null) return;
 		String pending = pendingSpecialActivity;
 		pendingSpecialActivity = null;
 		String named = duration.group("activity");
@@ -129,9 +131,16 @@ public class PersonalBestService
 		syncImprovedBest(pbRecordFromKey(pending, seconds), seconds, true);
 	}
 
+	private static String tzhaarActivityFromKillCount(String message)
+	{
+		Matcher matcher = TZHAAR_KILL_COUNT.matcher(message);
+		if (!matcher.matches()) return null;
+		return "TzKal-Zuk".equalsIgnoreCase(matcher.group("boss")) ? "Inferno" : "TzHaar Fight Cave";
+	}
+
 	private boolean syncArchiveBest(String message)
 	{
-		Matcher matcher = PvmChat.ARCHIVE_COMPLETION.matcher(message);
+		Matcher matcher = ARCHIVE_COMPLETION.matcher(message);
 		if (!matcher.matches()) return false;
 		Integer teamSize = parties.confirmedRaidTeamSize("The Fractured Archive");
 		if (teamSize == null || teamSize < 1 || teamSize > 8)
@@ -241,8 +250,7 @@ public class PersonalBestService
 		String title = titleWidget == null ? "" : Text.removeTags(titleWidget.getText()); String raw = pbWidget == null ? null : Text.removeTags(pbWidget.getText()).trim();
 		Double seconds = raw == null ? null : parseTime(raw); if (!title.toLowerCase(Locale.ROOT).contains(scoreboard.boss.toLowerCase(Locale.ROOT)) || seconds == null) return;
 		String key = scoreboard.boss + (title.toLowerCase(Locale.ROOT).contains("awakened") ? " (awakened)" : "");
-		Double previous = known.put(key, seconds); if (previous != null && seconds >= previous) return;
-		sync(java.util.Collections.singletonList(fromKey(key, seconds)), false, true, previous, false);
+		syncImprovedBest(fromKey(key, seconds), seconds, true);
 	}
 
 	private static Scoreboard scoreboardFor(int groupId)
