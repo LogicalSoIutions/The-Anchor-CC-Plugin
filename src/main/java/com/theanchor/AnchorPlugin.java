@@ -5,6 +5,8 @@
 package com.theanchor;
 
 import com.google.inject.Provides;
+import com.theanchor.diary.PvmDiaryCaptureService;
+import com.theanchor.diary.PvmDiaryContractService;
 import com.theanchor.evidence.EventPipeline;
 import com.theanchor.evidence.EvidenceStore;
 import com.theanchor.collection.CollectionLogSyncService;
@@ -91,7 +93,8 @@ public class AnchorPlugin extends Plugin
 	@Inject private EventPipeline pipeline;
 	@Inject private ImageCache imageCache;
 	@Inject private PersonalBestService pbs;
-	@Inject private com.theanchor.pb.PvmDiaryContractService diaryContract;
+	@Inject private PvmDiaryCaptureService diaryCapture;
+	@Inject private PvmDiaryContractService diaryContract;
 	@Inject private PlayerProgressService progress;
 	@Inject private CollectionLogSyncService collectionLogSync;
 	@Inject private CollectionLogSyncOverlay collectionLogSyncOverlay;
@@ -139,7 +142,7 @@ public class AnchorPlugin extends Plugin
 		overlayManager.add(collectionLogSyncOverlay);
 		overlayManager.add(eventAlertOverlay);
 		overlayManager.add(bingoEventOverlay);
-		registered = Arrays.asList(parties, loot, weaponCreation, collectionLog, collectionLogSync, pets, combatTiers, pbs, rewardObservations);
+		registered = Arrays.asList(parties, loot, weaponCreation, collectionLog, collectionLogSync, pets, combatTiers, pbs, diaryCapture, rewardObservations);
 		data.addListener(connectionListener);
 		data.validate();
 		executor.execute(() -> evidence.pruneUploaded(config.retentionDays()));
@@ -282,6 +285,7 @@ public class AnchorPlugin extends Plugin
 			collectionLogRefreshButton.startUp();
 			bingo.refresh();
 			pbs.onLogin();
+			diaryCapture.onLogin();
 			pipeline.retryAll();
 			pipeline.refreshStatuses(name);
 		}

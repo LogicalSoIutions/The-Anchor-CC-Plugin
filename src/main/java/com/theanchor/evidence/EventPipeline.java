@@ -2,6 +2,7 @@ package com.theanchor.evidence;
 
 import com.theanchor.AnchorConfig;
 import com.theanchor.api.AnchorApiClient;
+import com.theanchor.diary.PvmDiaryContractService;
 import com.theanchor.model.AnchorModels;
 import com.theanchor.service.PartyTracker;
 import com.theanchor.service.RulesService;
@@ -39,7 +40,7 @@ public class EventPipeline
 	@Inject private EvidenceStore store;
 	@Inject private AnchorApiClient api;
 	@Inject private RulesService rules;
-	@Inject private com.theanchor.pb.PvmDiaryContractService diaryContract;
+	@Inject private PvmDiaryContractService diaryContract;
 	@Inject private PartyTracker parties;
 	@Inject private ScheduledExecutorService executor;
 

@@ -1,20 +1,16 @@
-package com.theanchor.pb;
+package com.theanchor.diary;
 
 import com.theanchor.api.AnchorApiClient;
 import com.theanchor.model.AnchorModels;
-import java.util.Locale;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
 
-/** Maps only directly evidenced PBs to an exact, current diary activity ID. */
+/** Maps directly observed results to an exact, current diary activity ID. */
 @Slf4j
 @Singleton
 public class PvmDiaryContractService
 {
-	private static final Pattern EXACT_PLAYERS = Pattern.compile("(?:^|\\s)([1-9][0-9]*) players?$");
 	@Inject private AnchorApiClient api;
 	private volatile AnchorModels.PvmDiaryContract contract;
 
@@ -32,34 +28,25 @@ public class PvmDiaryContractService
 		});
 	}
 
-	/** Maps a directly observed raid completion even when it did not set a PB. */
-	public java.util.Map<String, Object> detailsForRaidCompletion(AnchorModels.PbRecord record, String rawKey,
-		String sourceId)
+	/** Maps a directly observed completion, including invocation-specific and completion-only entries. */
+	java.util.Map<String, Object> detailsForObservedResult(DiaryCompletion completion, Integer invocation, String sourceId)
 	{
-		return detailsForObservedResult(record, rawKey, null, sourceId);
-	}
-
-	/** Maps a directly observed raid result, including TOA invocation-specific and completion-only entries. */
-	public java.util.Map<String, Object> detailsForObservedResult(AnchorModels.PbRecord record, String rawKey,
-		Integer invocation, String sourceId)
-	{
-		if (record == null || record.durationMillis == null || sourceId == null) return null;
-		String activityId = activityId(record, rawKey, invocation);
-		AnchorModels.PvmDiaryContractActivity activity = supportedActivity(activityId, record.teamSize);
+		String activityId = activityId(completion, invocation);
+		AnchorModels.PvmDiaryContractActivity activity = supportedActivity(activityId, completion.teamSize);
 		if (activity == null || (!"time".equals(activity.kind) && !"completion".equals(activity.kind))) return null;
-		Long result = "completion".equals(activity.kind) ? null : record.durationMillis;
+		Long result = "completion".equals(activity.kind) ? null : Long.valueOf(completion.durationMillis);
 		if (!meetsTarget(activity, result) || !matchesInvocation(activity, invocation)) return null;
-		return details(activityId, activity.kind, result, record.teamSize, invocation, "raid_completion", sourceId);
+		return details(activityId, activity.kind, result, completion.teamSize, invocation, "raid_completion", sourceId);
 	}
 
-	public java.util.Map<String, Object> detailsForWave(int wave, String sourceId)
+	java.util.Map<String, Object> detailsForWave(int wave, String sourceId)
 	{
 		if (sourceId == null || !isDoomWaveEligible(wave)) return null;
 		return details("doom", "wave", Long.valueOf(wave), 1, null, "game_varp", sourceId);
 	}
 
 	/** Whether a result reaches the lowest server-defined Doom diary target. */
-	public boolean isDoomWaveEligible(int wave)
+	private boolean isDoomWaveEligible(int wave)
 	{
 		AnchorModels.PvmDiaryContractActivity activity = supportedActivity("doom", 1);
 		return activity != null && "wave".equals(activity.kind) && meetsTarget(activity, Long.valueOf(wave));
@@ -136,40 +123,27 @@ public class PvmDiaryContractService
 		return details;
 	}
 
-	private String activityId(AnchorModels.PbRecord record, String rawKey, Integer invocation)
+	private static String activityId(DiaryCompletion completion, Integer invocation)
 	{
-		String raw = rawKey == null ? "" : rawKey.trim().toLowerCase(Locale.ROOT);
-		if ("sol heredit".equals(raw) || "fortis colosseum".equals(raw)) return "colosseum";
-		if ("tzkal-zuk".equals(raw) || "inferno".equals(raw)) return "inferno";
-		if ("tztok-jad".equals(raw) || "tzhaar fight cave".equals(raw)) return "fight-caves";
-		if ("corrupted gauntlet".equals(raw) || "the corrupted gauntlet".equals(raw)) return "cg";
-
-		Integer exactTeamSize = exactTeamSize(raw);
-		if (exactTeamSize == null) return null;
-		if (raw.startsWith("chambers of xeric"))
+		switch (completion.activity)
 		{
-			if (raw.contains("challenge mode")) return coxId("cm", exactTeamSize);
-			if (!raw.contains("challenge") && !raw.contains("entry") && !raw.contains("hard")) return coxId("cox", exactTeamSize);
+			case "Fortis Colosseum": return "colosseum";
+			case "Inferno": return "inferno";
+			case "TzHaar Fight Cave": return "fight-caves";
+			case "Corrupted Gauntlet": return "cg";
+			case "Chambers of Xeric":
+				return coxId("challenge_mode".equals(completion.variant) ? "cm" : "cox", completion.teamSize);
+			case "Theatre of Blood":
+				return tobId("tob", completion.teamSize);
+			case "Theatre of Blood Hard Mode":
+				return tobId("hmt", completion.teamSize);
+			case "Tombs of Amascut":
+			case "Tombs of Amascut Expert Mode":
+				if (completion.teamSize != 1) return null;
+				if (Integer.valueOf(300).equals(invocation)) return "toa-300";
+				return Integer.valueOf(500).equals(invocation) ? "toa-500" : null;
+			default: return null;
 		}
-		if (raw.startsWith("theatre of blood"))
-		{
-			if (raw.contains("hard mode")) return tobId("hmt", exactTeamSize);
-			if (!raw.contains("hard") && !raw.contains("entry")) return tobId("tob", exactTeamSize);
-		}
-		if (raw.startsWith("tombs of amascut") && exactTeamSize == 1)
-		{
-			if (Integer.valueOf(300).equals(invocation)) return "toa-300";
-			if (Integer.valueOf(500).equals(invocation)) return "toa-500";
-		}
-		// TOA needs an observed invocation and completion-only activities need completion evidence.
-		return null;
-	}
-
-	private static Integer exactTeamSize(String raw)
-	{
-		if (raw.endsWith("solo")) return 1;
-		Matcher matcher = EXACT_PLAYERS.matcher(raw);
-		return matcher.find() ? Integer.valueOf(matcher.group(1)) : null;
 	}
 
 	private static String coxId(String prefix, int teamSize)
@@ -187,12 +161,12 @@ public class PvmDiaryContractService
 		if (teamSize == 4) return prefix + "-four";
 		return teamSize == 5 ? prefix + "-five" : null;
 	}
-	private AnchorModels.PvmDiaryContractActivity supportedActivity(String id, Integer teamSize)
+	private AnchorModels.PvmDiaryContractActivity supportedActivity(String id, int teamSize)
 	{
 		AnchorModels.PvmDiaryContract current = contract;
-		if (id == null || current == null || current.activities == null || teamSize == null) return null;
+		if (id == null || current == null || current.activities == null) return null;
 		for (AnchorModels.PvmDiaryContractActivity activity : current.activities)
-			if (activity != null && id.equals(activity.id) && teamSize.intValue() == activity.teamSize) return activity;
+			if (activity != null && id.equals(activity.id) && teamSize == activity.teamSize) return activity;
 		return null;
 	}
 }
