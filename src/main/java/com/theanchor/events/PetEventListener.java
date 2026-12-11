@@ -286,27 +286,42 @@ public class PetEventListener
 	private List<AnchorModels.Item> petItems(String petName)
 	{
 		List<AnchorModels.Item> result = new ArrayList<>();
-		if (itemManager == null || petName == null || petName.isBlank() || "Unknown pet".equals(petName)) return result;
-		try
+		if (petName == null || petName.isBlank() || "Unknown pet".equals(petName)) return result;
+		if (itemManager != null)
 		{
-			// The GE price search can omit untradeable pets.
-			if ("Heron".equalsIgnoreCase(petName))
+			try
 			{
-				result.add(petItem(ItemID.SKILLPETFISH, itemManager.getItemComposition(ItemID.SKILLPETFISH)));
-				return result;
+				// The GE price search can omit untradeable pets.
+				if ("Heron".equalsIgnoreCase(petName))
+				{
+					ItemComposition composition = itemManager.getItemComposition(ItemID.SKILLPETFISH);
+					if (composition != null)
+					{
+						result.add(petItem(ItemID.SKILLPETFISH, composition));
+						return result;
+					}
+				}
+				List<ItemPrice> matches = itemManager.search(petName);
+				if (matches != null)
+				{
+					for (ItemPrice match : matches)
+					{
+						ItemComposition composition = itemManager.getItemComposition(match.getId());
+						if (composition == null || !petName.equalsIgnoreCase(composition.getName())
+							|| composition.getNote() != -1) continue;
+						result.add(petItem(match.getId(), composition));
+						return result;
+					}
+				}
 			}
-			List<ItemPrice> matches = itemManager.search(petName);
-			if (matches == null) return result;
-			for (ItemPrice match : matches)
-			{
-				ItemComposition composition = itemManager.getItemComposition(match.getId());
-				if (composition == null || !petName.equalsIgnoreCase(composition.getName())
-					|| composition.getNote() != -1) continue;
-				result.add(petItem(match.getId(), composition));
-				break;
-			}
+			catch (RuntimeException ignored) { }
 		}
-		catch (RuntimeException ignored) { }
+		// Keep a name-only item for untradeable pets so RewardObservations can
+		// correlate the pet signal with its matching collection-log unlock.
+		AnchorModels.Item fallback = new AnchorModels.Item();
+		fallback.name = petName;
+		fallback.quantity = 1;
+		result.add(fallback);
 		return result;
 	}
 

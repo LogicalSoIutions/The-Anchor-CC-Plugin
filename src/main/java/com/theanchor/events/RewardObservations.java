@@ -27,6 +27,7 @@ import net.runelite.client.eventbus.Subscribe;
 public class RewardObservations
 {
 	private static final long MATCH_MILLIS = 8_000L;
+	private static final long DELAYED_LOOT_MATCH_MILLIS = 30_000L;
 	private static final long SIGNAL_SETTLE_MILLIS = 3_000L;
 	private static final long BINGO_SETTLE_MILLIS = 4_000L;
 
@@ -42,12 +43,25 @@ public class RewardObservations
 		Map<String, Object> lootDetails)
 	{
 		if (items.isEmpty() || client.getLocalPlayer() == null) return;
+		long account = client.getAccountHash();
+		int world = client.getWorld();
 		long now = System.currentTimeMillis();
-		Reward reward = new Reward(client.getAccountHash(), client.getWorld(), now, source, items, true);
+		Reward reward = matchingSignalOnlyReward(account, world, now, source, items);
+		if (reward == null)
+		{
+			reward = new Reward(account, world, now, source, items, true);
+			rewards.add(reward);
+		}
+		else
+		{
+			reward.actualLoot = true;
+			reward.source = source;
+			reward.items = items;
+			reward.lastSignalAt = Math.max(reward.lastSignalAt, now);
+		}
 		reward.hasLoot = !eligible.isEmpty();
 		if (reward.hasLoot || BossRegistry.isRaid(source.name))
 			reward.party = parties.snapshot(source.name, false);
-		rewards.add(reward);
 
 		List<AnchorModels.Item> matches = bingo.matchingItems(source.id, source.name, items);
 		CompletableFuture<BufferedImage> proof = reward.hasLoot || !matches.isEmpty() ? pipeline.captureProof() : null;
@@ -89,7 +103,7 @@ public class RewardObservations
 			if (reward.candidate != null && !reward.bingoCaptured
 				&& now - reward.lastSignalAt >= BINGO_SETTLE_MILLIS
 				&& signals.stream().noneMatch(signal -> matches(reward, signal))) captureBingo(reward);
-		rewards.removeIf(reward -> now - reward.observedAt > MATCH_MILLIS
+		rewards.removeIf(reward -> now - reward.observedAt > (reward.actualLoot ? MATCH_MILLIS : DELAYED_LOOT_MATCH_MILLIS)
 			&& (reward.candidate == null || reward.bingoCaptured)
 			&& signals.stream().noneMatch(signal -> matches(reward, signal)));
 	}
@@ -142,6 +156,20 @@ public class RewardObservations
 		}
 		pipeline.captureObserved(signal.type, reward.id, groupTypes(reward, signal.type), entrySource,
 			signal.items, signal.details, includeParty, party, null, true, signal.proof);
+	}
+
+	private Reward matchingSignalOnlyReward(long account, int world, long now,
+		AnchorModels.Source source, List<AnchorModels.Item> items)
+	{
+		List<Reward> matches = rewards.stream()
+			.filter(existing -> !existing.actualLoot
+				&& existing.account == account
+				&& existing.world == world
+				&& now - existing.observedAt <= DELAYED_LOOT_MATCH_MILLIS
+				&& compatibleSource(source, existing.source)
+				&& !matchingItems(items, existing.items).isEmpty())
+			.collect(Collectors.toList());
+		return matches.size() == 1 ? matches.get(0) : null;
 	}
 
 	private List<Reward> matchingRewards(Signal signal)
@@ -253,8 +281,8 @@ public class RewardObservations
 		private final int world;
 		private final long observedAt;
 		private AnchorModels.Source source;
-		private final List<AnchorModels.Item> items;
-		private final boolean actualLoot;
+		private List<AnchorModels.Item> items;
+		private boolean actualLoot;
 		private final List<String> signalTypes = new ArrayList<>();
 		private long lastSignalAt;
 		private boolean hasLoot;

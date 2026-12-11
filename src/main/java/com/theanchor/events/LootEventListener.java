@@ -11,7 +11,8 @@ import com.theanchor.service.PartyTracker;
 import com.theanchor.service.RulesService;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.IdentityHashMap;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -40,31 +41,100 @@ public class LootEventListener
 	@Inject private BingoService bingo;
 	@Inject private PartyTracker parties;
 
-	// Loot Tracker republishes the original stack collection for NPC rewards.
-	private final Map<Collection<ItemStack>, Boolean> directNpcLoot = new IdentityHashMap<>();
+	private static final long DIRECT_NPC_LOOT_WINDOW_MILLIS = 2_000L;
 
-	@Subscribe public void onGameTick(GameTick tick) { directNpcLoot.clear(); }
+	// Loot Tracker stacks/copies the item list before republishing LootReceived,
+	// so match by source name and summed item quantities rather than object identity.
+	private final List<DirectNpcLoot> directNpcLoot = new ArrayList<>();
+
+	@Subscribe public void onGameTick(GameTick tick) { pruneDirectNpcLoot(System.currentTimeMillis()); }
 
 	/** Yama loot is published by RuneLite as ServerNpcLoot rather than NpcLootReceived. */
 	@Subscribe(priority = 100) public void onServerNpcLoot(ServerNpcLoot event)
 	{
 		NPCComposition composition = event.getComposition();
 		if (composition == null || composition.getId() != NpcID.YAMA) return;
-		directNpcLoot.put(event.getItems(), true);
+		recordDirectNpcLoot(composition.getName(), event.getItems());
 		dispatch(event.getItems(), composition.getName(), composition.getId(), "npc");
 	}
 
 	@Subscribe(priority = 100) public void onNpcLootReceived(NpcLootReceived event)
 	{
-		directNpcLoot.put(event.getItems(), true);
 		NPC npc = event.getNpc();
-		dispatch(event.getItems(), npc == null ? "Unknown" : npc.getName(), npc == null ? null : npc.getId(), "npc");
+		String npcName = npc == null ? "Unknown" : npc.getName();
+		recordDirectNpcLoot(npcName, event.getItems());
+		dispatch(event.getItems(), npcName, npc == null ? null : npc.getId(), "npc");
 	}
 
 	@Subscribe public void onLootReceived(LootReceived event)
 	{
-		if (event.getType() == LootRecordType.PLAYER || directNpcLoot.remove(event.getItems()) != null) return;
+		if (event.getType() == LootRecordType.PLAYER
+			|| consumeDirectNpcLoot(event.getName(), event.getItems())) return;
 		dispatch(event.getItems(), event.getName(), null, event.getType().name().toLowerCase(Locale.ROOT));
+	}
+
+	private void recordDirectNpcLoot(String sourceName, Collection<ItemStack> stacks)
+	{
+		Map<Integer, Integer> quantities = itemQuantities(stacks);
+		if (quantities.isEmpty()) return;
+		long now = System.currentTimeMillis();
+		pruneDirectNpcLoot(now);
+		directNpcLoot.add(new DirectNpcLoot(normalizeSource(sourceName), quantities, now));
+	}
+
+	private boolean consumeDirectNpcLoot(String sourceName, Collection<ItemStack> stacks)
+	{
+		long now = System.currentTimeMillis();
+		pruneDirectNpcLoot(now);
+		if (directNpcLoot.isEmpty()) return false;
+		String source = normalizeSource(sourceName);
+		Map<Integer, Integer> quantities = itemQuantities(stacks);
+		for (Iterator<DirectNpcLoot> iterator = directNpcLoot.iterator(); iterator.hasNext();)
+		{
+			DirectNpcLoot entry = iterator.next();
+			if (entry.source.equals(source) && entry.quantities.equals(quantities))
+			{
+				iterator.remove();
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private void pruneDirectNpcLoot(long now)
+	{
+		directNpcLoot.removeIf(entry -> now - entry.observedAt > DIRECT_NPC_LOOT_WINDOW_MILLIS);
+	}
+
+	private static String normalizeSource(String sourceName)
+	{
+		return sourceName == null ? "" : sourceName.trim().toLowerCase(Locale.ROOT);
+	}
+
+	private static Map<Integer, Integer> itemQuantities(Collection<ItemStack> stacks)
+	{
+		Map<Integer, Integer> quantities = new HashMap<>();
+		if (stacks == null) return quantities;
+		for (ItemStack stack : stacks)
+		{
+			if (stack == null || stack.getQuantity() <= 0) continue;
+			quantities.merge(stack.getId(), stack.getQuantity(), Integer::sum);
+		}
+		return quantities;
+	}
+
+	private static final class DirectNpcLoot
+	{
+		private final String source;
+		private final Map<Integer, Integer> quantities;
+		private final long observedAt;
+
+		private DirectNpcLoot(String source, Map<Integer, Integer> quantities, long observedAt)
+		{
+			this.source = source;
+			this.quantities = quantities;
+			this.observedAt = observedAt;
+		}
 	}
 
 	private void dispatch(Collection<ItemStack> stacks, String sourceName, Integer sourceId, String sourceType)
