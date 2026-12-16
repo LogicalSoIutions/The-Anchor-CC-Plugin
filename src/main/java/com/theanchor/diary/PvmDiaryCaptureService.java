@@ -10,18 +10,24 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.inject.Inject;
 import javax.inject.Singleton;
+import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
 import net.runelite.api.events.ChatMessage;
+import net.runelite.api.events.GameTick;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.client.eventbus.Subscribe;
 
+@Slf4j
 @Singleton
 public class PvmDiaryCaptureService
 {
 	private static final Pattern COX_COMPLETION = Pattern.compile(
 		"^Congratulations - your raid is complete!\\s+Team size:\\s*(?<team>[1-9][0-9]*|Solo)\\s*(?:players?)?\\s+"
 			+ "Duration:\\s*(?<time>[0-9:]+(?:\\.[0-9]+)?)(?:\\.|\\s|$)",
+		Pattern.CASE_INSENSITIVE);
+	private static final Pattern COX_COMPLETION_COUNT = Pattern.compile(
+		"^Your completed Chambers of Xeric(?<challenge> Challenge Mode)? count is: [0-9,]+\\.?$",
 		Pattern.CASE_INSENSITIVE);
 	private static final Pattern CG_COMPLETION = Pattern.compile(
 		"^Corrupted challenge duration:\\s*(?<time>[0-9:]+(?:\\.[0-9]+)?)(?:\\.|\\s|$)",
@@ -31,7 +37,7 @@ public class PvmDiaryCaptureService
 		Pattern.CASE_INSENSITIVE);
 	private static final Pattern TOB_COMPLETION = Pattern.compile(
 		"^Wave 'The Final Challenge' \\((?<mode>Normal Mode|Hard Mode)\\) complete!.*?"
-			+ "Theatre of Blood(?:\\s+Hard Mode)?\\s+completion time:\\s*(?<time>[0-9:]+(?:\\.[0-9]+)?)(?:\\.|\\s|$)",
+			+ "Theatre of Blood(?::?\\s+Hard Mode)?\\s+completion time:\\s*(?<time>[0-9:]+(?:\\.[0-9]+)?)(?:\\.|\\s|$)",
 		Pattern.CASE_INSENSITIVE);
 	private static final Pattern TOA_COMPLETION = Pattern.compile(
 		"^Tombs of Amascut(?::\\s*(?<mode>Expert Mode|Normal Mode))?\\s+"
@@ -46,13 +52,19 @@ public class PvmDiaryCaptureService
 		Pattern.CASE_INSENSITIVE);
 	private static final Pattern STANDALONE_DURATION = Pattern.compile(
 		"^(?:Fight )?Duration:?\\s*(?<time>[0-9:]+(?:\\.[0-9]+)?)"
-			+ "(?:\\.\\s*Personal best:\\s*[0-9:]+(?:\\.[0-9]+)?\\.?|\\.?\\s*\\(new personal best\\)\\.?|\\.?$)",
+			+ "(?:\\.?\\s*Personal best:\\s*[0-9:]+(?:\\.[0-9]+)?\\.?|\\.?\\s*\\(new personal best\\)\\.?|\\.?$)",
 		Pattern.CASE_INSENSITIVE);
 
 	@Inject private Client client;
 	@Inject private EventPipeline pipeline;
 	@Inject private PvmDiaryContractService diaryContract;
 	@Inject private PartyTracker parties;
+
+	// CoX emits "Congratulations - your raid is complete!" (FRIENDSCHATNOTIFICATION)
+	// followed immediately on the same tick by "Your completed Chambers of Xeric[ Challenge Mode] count is:"
+	// (GAMEMESSAGE), which authoritatively distinguishes normal vs Challenge Mode.
+	private DiaryCompletion pendingCoxCompletion;
+	private int pendingCoxTick;
 
 	// Inferno and Fight Caves emit a generic "Duration:" line without a boss name,
 	// so pair it within 1 tick with the TzKal-Zuk / TzTok-Jad kill count line (either order).
@@ -63,9 +75,20 @@ public class PvmDiaryCaptureService
 
 	public void onLogin()
 	{
+		pendingCoxCompletion = null;
 		pendingTzhaarActivity = null;
 		pendingTzhaarDurationMillis = null;
 		diaryContract.refresh();
+	}
+
+	@Subscribe public void onGameTick(GameTick event)
+	{
+		if (pendingCoxCompletion != null && !isWithinOneTick(client.getTickCount(), pendingCoxTick))
+		{
+			DiaryCompletion completion = pendingCoxCompletion;
+			pendingCoxCompletion = null;
+			captureCompletion(completion, null, "raid");
+		}
 	}
 
 	@Subscribe public void onChatMessage(ChatMessage event)
@@ -78,6 +101,7 @@ public class PvmDiaryCaptureService
 
 		if (matchCox(message)) return;
 		if (type == ChatMessageType.FRIENDSCHATNOTIFICATION) return;
+		if (matchCoxCount(message)) return;
 
 		if (matchSolo(CG_COMPLETION, "Corrupted Gauntlet", message)) return;
 		if (matchSolo(COLOSSEUM_COMPLETION, "Fortis Colosseum", message)) return;
@@ -95,8 +119,26 @@ public class PvmDiaryCaptureService
 		if (millis == null) return true;
 		String team = matcher.group("team");
 		int teamSize = "Solo".equalsIgnoreCase(team) ? 1 : Integer.parseInt(team);
-		String variant = client.getVarbitValue(VarbitID.RAIDS_CHALLENGE_MODE) == 1 ? "challenge_mode" : null;
-		captureCompletion(new DiaryCompletion("Chambers of Xeric", variant, teamSize, millis), null, "raid");
+		if (pendingCoxCompletion != null)
+		{
+			DiaryCompletion previous = pendingCoxCompletion;
+			pendingCoxCompletion = null;
+			captureCompletion(previous, null, "raid");
+		}
+		pendingCoxCompletion = new DiaryCompletion("Chambers of Xeric", null, teamSize, millis);
+		pendingCoxTick = client.getTickCount();
+		return true;
+	}
+
+	private boolean matchCoxCount(String message)
+	{
+		if (pendingCoxCompletion == null) return false;
+		Matcher matcher = COX_COMPLETION_COUNT.matcher(message);
+		if (!matcher.matches()) return false;
+		DiaryCompletion completion = pendingCoxCompletion;
+		pendingCoxCompletion = null;
+		String variant = matcher.group("challenge") != null ? "challenge_mode" : null;
+		captureCompletion(completion.withVariant(variant), null, "raid");
 		return true;
 	}
 
@@ -199,24 +241,42 @@ public class PvmDiaryCaptureService
 		AnchorModels.Party party = parties.snapshot(activity);
 		Integer teamSize = party != null && "high".equals(party.confidence)
 			? party.detectedPartySize : parties.confirmedRaidTeamSize(activity);
-		if (teamSize == null) return;
+		if (teamSize == null)
+		{
+			log.debug("Skipped diary capture for {} ({} ms): unable to confirm raid team size", activity, millis);
+			return;
+		}
 		captureCompletion(new DiaryCompletion(activity, variant, teamSize, millis), invocation, "raid");
 	}
 
 	private void captureCompletion(DiaryCompletion completion, Integer invocation, String sourceType)
 	{
 		Map<String, Object> details = diaryContract.detailsForObservedResult(completion, invocation, UUID.randomUUID().toString());
-		if (details == null) return;
-		AnchorModels.Party party = "Chambers of Xeric".equals(completion.activity)
-			? PartyTracker.withCompletionSize(parties.snapshot(completion.activity), completion.teamSize)
-			: verifiedParty(completion.activity, completion.teamSize);
-		if (party == null) return;
+		if (details == null)
+		{
+			log.debug("Skipped diary capture for {} (variant={}, teamSize={}, durationMillis={}, invocation={}): ineligible or contract unavailable",
+				completion.activity, completion.variant, completion.teamSize, completion.durationMillis, invocation);
+			return;
+		}
+		AnchorModels.Party party = completion.teamSize == 1
+			? verifiedParty(completion.activity, 1)
+			: "Chambers of Xeric".equals(completion.activity)
+				? PartyTracker.withCompletionSize(parties.snapshot(completion.activity), completion.teamSize)
+				: verifiedParty(completion.activity, completion.teamSize);
+		if (party == null)
+		{
+			log.debug("Skipped diary capture for {} (activityId={}, teamSize={}): party could not be verified",
+				completion.activity, details.get("activityId"), completion.teamSize);
+			return;
+		}
 		details.put("record", completion);
 		details.put("autoSubmit", completion.teamSize == 1);
 		AnchorModels.Source source = new AnchorModels.Source();
 		source.type = sourceType;
 		source.name = completion.activity;
 		String dedupeKey = details.get("activityId") + "|" + completion.durationMillis;
+		log.debug("Capturing diary completion: activityId={}, durationMillis={}, teamSize={}, autoSubmit={}",
+			details.get("activityId"), completion.durationMillis, completion.teamSize, completion.teamSize == 1);
 		pipeline.capture("diary", dedupeKey, source, null, details, party);
 	}
 
