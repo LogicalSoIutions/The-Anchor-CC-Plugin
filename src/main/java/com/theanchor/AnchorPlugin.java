@@ -33,6 +33,7 @@ import com.theanchor.ui.ClanWorldSorter;
 import com.theanchor.ui.ClanMemberNotes;
 import com.theanchor.ui.ClanChatTeamTags;
 import com.theanchor.ui.EventAlertOverlay;
+import com.theanchor.wrapped.WrappedTrackerService;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
@@ -113,6 +114,7 @@ public class AnchorPlugin extends Plugin
 	@Inject private CollectionLogEventListener collectionLog;
 	@Inject private PetEventListener pets;
 	@Inject private CombatTierEventListener combatTiers;
+	@Inject private WrappedTrackerService wrappedTracker;
 	private NavigationButton navigation;
 	private ScheduledFuture<?> refreshTask;
 	private ScheduledFuture<?> progressTask;
@@ -142,7 +144,8 @@ public class AnchorPlugin extends Plugin
 		overlayManager.add(collectionLogSyncOverlay);
 		overlayManager.add(eventAlertOverlay);
 		overlayManager.add(bingoEventOverlay);
-		registered = Arrays.asList(parties, loot, weaponCreation, collectionLog, collectionLogSync, pets, combatTiers, pbs, diaryCapture, rewardObservations);
+		registered = Arrays.asList(parties, loot, weaponCreation, collectionLog, collectionLogSync, pets, combatTiers, pbs, diaryCapture, rewardObservations, wrappedTracker);
+		wrappedTracker.startUp();
 		data.addListener(connectionListener);
 		data.validate();
 		executor.execute(() -> evidence.pruneUploaded(config.retentionDays()));
@@ -166,6 +169,7 @@ public class AnchorPlugin extends Plugin
 		if (refreshTask != null) { refreshTask.cancel(false); refreshTask = null; }
 		if (progressTask != null) { progressTask.cancel(false); progressTask = null; }
 		deactivateFeatures();
+		wrappedTracker.shutDown();
 		registered = null;
 		data.removeListener(connectionListener);
 		if (navigation != null) { toolbar.removeNavigation(navigation); navigation = null; }
@@ -286,6 +290,7 @@ public class AnchorPlugin extends Plugin
 			bingo.refresh();
 			pbs.onLogin();
 			diaryCapture.onLogin();
+			wrappedTracker.onActivated(name, client.getAccountHash());
 			pipeline.retryAll();
 			pipeline.refreshStatuses(name);
 		}
@@ -296,6 +301,7 @@ public class AnchorPlugin extends Plugin
 	{
 		if (!featuresActive) return;
 		featuresActive = false;
+		wrappedTracker.onDeactivated(client.getGameState() == GameState.LOGIN_SCREEN);
 		clientThread.invoke(() -> {
 			clanChatTeamTags.reset();
 			rewardObservations.reset();

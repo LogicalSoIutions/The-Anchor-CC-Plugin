@@ -29,7 +29,10 @@ public interface AnchorConfig extends Config
 	@ConfigSection(name = "Clan Chat Relay", description = "Two-way clan chat bridge between OSRS and The Anchor Discord", position = 5)
 	String CLAN_CHAT_RELAY = "clanChatRelay";
 
-	@ConfigSection(name = "Testing", description = "Debugging and diagnostics for The Anchor", position = 6)
+	@ConfigSection(name = "Clan Wrapped", description = "Local-player-only yearly stats rolled up hourly for Clan Wrapped", position = 6, closedByDefault = true)
+	String CLAN_WRAPPED = "clanWrapped";
+
+	@ConfigSection(name = "Testing", description = "Debugging and diagnostics for The Anchor", position = 7)
 	String TESTING = "testing";
 
 	@ConfigItem(keyName = "authenticationCode", name = "Authentication code",
@@ -126,6 +129,46 @@ public interface AnchorConfig extends Config
 		description = "Text color used for Discord messages displayed in the Clan Chat tab",
 		section = CLAN_CHAT_RELAY, position = 2)
 	default Color discordChatColor() { return new Color(88, 101, 242); }
+
+	@ConfigItem(keyName = "wrappedEnabled", name = "Enable Clan Wrapped",
+		description = "Collect and upload hourly rolled-up stats for your own character for Clan Wrapped",
+		section = CLAN_WRAPPED, position = 0)
+	default boolean wrappedEnabled() { return true; }
+
+	@ConfigItem(keyName = "wrappedCombat", name = "Combat & PvM",
+		description = "Track deaths, damage dealt/taken, max hits, heals, NPC kills, favorite weapons, and food/potions",
+		section = CLAN_WRAPPED, position = 1)
+	default boolean wrappedCombat() { return true; }
+
+	@ConfigItem(keyName = "wrappedLoot", name = "Loot & Clues",
+		description = "Track total GP looted, top drops, most profitable bosses, clue caskets, and death fees",
+		section = CLAN_WRAPPED, position = 2)
+	default boolean wrappedLoot() { return true; }
+
+	@ConfigItem(keyName = "wrappedHabits", name = "Playtime & Habits",
+		description = "Track active playtime, sessions, time-of-day, favorite regions/worlds, world hops, and tiles walked",
+		section = CLAN_WRAPPED, position = 3)
+	default boolean wrappedHabits() { return true; }
+
+	@ConfigItem(keyName = "wrappedSkilling", name = "Skilling & Slayer",
+		description = "Track slayer tasks/streaks/monsters, post-200M XP, birdhouses, herb patches, farming contracts, and music tracks",
+		section = CLAN_WRAPPED, position = 4)
+	default boolean wrappedSkilling() { return true; }
+
+	@ConfigItem(keyName = "wrappedClanChat", name = "Own Clan Chat",
+		description = "Track only your own clan chat message count and 'gz' count",
+		section = CLAN_WRAPPED, position = 5)
+	default boolean wrappedClanChat() { return true; }
+
+	@ConfigItem(keyName = "wrappedGeVolume", name = "Grand Exchange Volume (opt-in)",
+		description = "Track total GP bought/sold and biggest completed GE trades (disabled by default)",
+		section = CLAN_WRAPPED, position = 6)
+	default boolean wrappedGeVolume() { return false; }
+
+	@ConfigItem(keyName = "wrappedBankValue", name = "Bank Value Trend (opt-in)",
+		description = "Track start, peak, min, and latest bank value when you open your bank (disabled by default)",
+		section = CLAN_WRAPPED, position = 7)
+	default boolean wrappedBankValue() { return false; }
 
 	@ConfigItem(keyName = "debugRequestJournal", name = "Debug request journal",
 		description = "Write detailed API request and response JSONL to the The Anchor debug folder (testing only)",

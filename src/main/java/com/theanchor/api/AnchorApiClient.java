@@ -221,6 +221,13 @@ public class AnchorApiClient
 		postJson("/api/runelite/collection-log", request, Map.class, callback);
 	}
 
+	public void syncWrapped(Object request, ResultCallback<Map> callback)
+	{
+		Runnable send = () -> postJson("/api/runelite/wrapped", request, Map.class, callback);
+		if (executor == null) send.run();
+		else executor.execute(send);
+	}
+
 	public void updateSubmission(String id, int partySize, int clanMembers, int nonClanMembers,
 		List<AnchorModels.PartyMember> partyMembers, String notes, ResultCallback<Map> callback)
 	{
