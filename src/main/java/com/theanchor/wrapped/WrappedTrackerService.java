@@ -46,6 +46,7 @@ import net.runelite.api.ItemContainer;
 import net.runelite.api.NPC;
 import net.runelite.api.NPCComposition;
 import net.runelite.api.Player;
+import net.runelite.api.Skill;
 import net.runelite.api.WidgetNode;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.ActorDeath;
@@ -57,6 +58,7 @@ import net.runelite.api.events.GameTick;
 import net.runelite.api.events.GrandExchangeOfferChanged;
 import net.runelite.api.events.HitsplatApplied;
 import net.runelite.api.events.ItemContainerChanged;
+import net.runelite.api.events.StatChanged;
 import net.runelite.api.events.VarbitChanged;
 import net.runelite.api.events.WidgetLoaded;
 import net.runelite.api.gameval.InterfaceID;
@@ -87,6 +89,7 @@ public class WrappedTrackerService
 	private static final int MAX_MAP_KEYS = 100;
 	private static final int MAX_TOP_DROPS = 10;
 	private static final int MAX_PENDING_BATCHES = 24;
+	private static final int MAX_PLAUSIBLE_SINGLE_HIT = 200;
 
 	private static final Pattern EAT_PATTERN = Pattern.compile("^You eat (?:the |some |a )(.+?)\\.$", Pattern.CASE_INSENSITIVE);
 	private static final Pattern DRINK_PATTERN = Pattern.compile("^You drink (?:some of your |a dose of )(.+?)\\.$", Pattern.CASE_INSENSITIVE);
@@ -135,6 +138,8 @@ public class WrappedTrackerService
 	private int lastSlayerPoints = -1;
 	private int lastSlayerCount = -1;
 	private String lastInteractedNpcName;
+	private int lastCombatXpTick = -100;
+	private final Map<Skill, Integer> lastCombatXp = new HashMap<>();
 
 	// Death fee settlement state (prevents double-counting charge + coffer/bank lines and ignores unrelated bank payments)
 	private boolean deathGravestoneActive;
@@ -373,14 +378,43 @@ public class WrappedTrackerService
 			WrappedModels.CombatDelta combat = ensureCombat(ensureActiveBatchLocked());
 			if (amount > 0)
 			{
-				combat.damageDealt += amount;
-				if (amount > combat.maxHit) combat.maxHit = amount;
-				if (isMaxHitType(type)) combat.maxHitSplats++;
+				boolean directHit = isDirectPlayerDamageType(type);
+				if (directHit && amount <= MAX_PLAUSIBLE_SINGLE_HIT)
+				{
+					combat.damageDealt += amount;
+					if (loggedInTicks - lastCombatXpTick <= 2 && amount > combat.maxHit)
+					{
+						combat.maxHit = amount;
+					}
+					if (isMaxHitType(type)) combat.maxHitSplats++;
+				}
+				else if (!directHit && amount <= MAX_PLAUSIBLE_SINGLE_HIT)
+				{
+					combat.damageDealt += amount;
+				}
 			}
 			else if (type == HitsplatID.BLOCK_ME)
 			{
 				combat.zeroHits++;
 			}
+		}
+	}
+
+	@Subscribe
+	public void onStatChanged(StatChanged event)
+	{
+		if (!isTrackingActive()) return;
+		Skill skill = event.getSkill();
+		if (skill != Skill.ATTACK && skill != Skill.STRENGTH && skill != Skill.DEFENCE
+			&& skill != Skill.RANGED && skill != Skill.MAGIC && skill != Skill.HITPOINTS)
+		{
+			return;
+		}
+		int xp = event.getXp();
+		Integer prev = lastCombatXp.put(skill, xp);
+		if (prev != null && xp > prev)
+		{
+			lastCombatXpTick = loggedInTicks;
 		}
 	}
 
@@ -1033,6 +1067,8 @@ public class WrappedTrackerService
 		lastSlayerPoints = -1;
 		lastSlayerCount = -1;
 		lastInteractedNpcName = null;
+		lastCombatXpTick = -100;
+		lastCombatXp.clear();
 		deathGravestoneActive = false;
 		deathReclaimTicks = 0;
 		pendingDeathCharge = 0L;
@@ -1078,6 +1114,16 @@ public class WrappedTrackerService
 			|| type == HitsplatID.DAMAGE_MAX_ME_ORANGE
 			|| type == HitsplatID.DAMAGE_MAX_ME_WHITE
 			|| type == HitsplatID.DAMAGE_MAX_ME_YELLOW;
+	}
+
+	private static boolean isDirectPlayerDamageType(int type)
+	{
+		return type == HitsplatID.DAMAGE_ME
+			|| type == HitsplatID.DAMAGE_ME_CYAN
+			|| type == HitsplatID.DAMAGE_ME_ORANGE
+			|| type == HitsplatID.DAMAGE_ME_WHITE
+			|| type == HitsplatID.DAMAGE_ME_YELLOW
+			|| isMaxHitType(type);
 	}
 
 	private boolean handleDeathFeeMessage(String msg)
