@@ -49,3 +49,25 @@ Evidence and caches are stored under `.runelite/the-anchor`. Authentication code
 ### UI attribution
 
 The sidebar visual components adapt the Reval Clan plugin by Lightroom, under the BSD 2-Clause license. See [LICENSES/reval-clan-LICENSE.txt](LICENSES/reval-clan-LICENSE.txt).
+
+### NPC Override
+
+[Inspect the active targets and templates](https://the-anchor.cc/api/npc-override)
+without a connection code. The public response omits player standings.
+The authenticated response uses the same target configuration and adds standings.
+The overlay matches each NPC or object by type, game ID and world region
+from the feed. Missing or invalid regions disable rendering for that activity.
+
+The plugin refreshes the connected clan's NPC Override configuration and standings
+once a minute. Local overlay callouts require a configured NPC or object ID
+in the configured lobby or reclaim region in the shared game world. Theatre of
+Blood and Fractured Archive lobby NPCs take turns, starting their callouts
+between native lines. Timing depends on line length and the number of visible
+speakers. Other NPCs speak in short bursts on their own schedule. Callouts use
+each target's configured line and include all tied leaders.
+
+Death tracking reports confirmed local-player deaths in enabled boss and raid
+activities. In Chambers of Xeric, Theatre of Blood, Tombs of Amascut, and The
+Fractured Archive, it includes the encounter when the current room can be
+identified. Lobby callouts default to raid-wide standings and can use a specific
+encounter's standings when configured.

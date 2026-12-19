@@ -29,6 +29,14 @@ public interface AnchorConfig extends Config
 	@ConfigSection(name = "Testing", description = "Debugging and diagnostics for The Anchor", position = 5)
 	String TESTING = "testing";
 
+	@ConfigSection(name = "NPC Override", description = "Death reporting for NPC Override", position = 6)
+	String NPC_OVERRIDE = "npcOverride";
+
+	@ConfigItem(keyName = "deathTracking", name = "Death Tracking",
+		description = "Report your deaths to Anchor. Turning this off pauses queued reports and keeps NPC callouts available.",
+		section = NPC_OVERRIDE, position = 0)
+	default boolean deathTracking() { return true; }
+
 	@ConfigItem(keyName = "authenticationCode", name = "Authentication code",
 		description = "Run /connect in The Anchor Discord and paste the permanent code here",
 		section = AUTH, position = 0, secret = true)

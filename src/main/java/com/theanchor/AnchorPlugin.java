@@ -28,6 +28,8 @@ import com.theanchor.ui.CollectionLogRefreshButton;
 import com.theanchor.ui.ClanWorldSorter;
 import com.theanchor.ui.ClanMemberNotes;
 import com.theanchor.ui.EventAlertOverlay;
+import com.theanchor.npcoverride.NpcOverrideOverlay;
+import com.theanchor.npcoverride.NpcOverrideService;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
@@ -91,6 +93,8 @@ public class AnchorPlugin extends Plugin
 	@Inject private EventAlertService eventAlerts;
 	@Inject private EventAlertOverlay eventAlertOverlay;
 	@Inject private BingoEventOverlay bingoEventOverlay;
+	@Inject private NpcOverrideOverlay npcOverrideOverlay;
+	@Inject private NpcOverrideService npcOverride;
 	@Inject private PartyTracker parties;
 	@Inject private LootEventListener loot;
 	@Inject private WeaponCreationEventListener weaponCreation;
@@ -118,7 +122,8 @@ public class AnchorPlugin extends Plugin
 		overlayManager.add(collectionLogSyncOverlay);
 		overlayManager.add(eventAlertOverlay);
 		overlayManager.add(bingoEventOverlay);
-		registered = Arrays.asList(parties, loot, weaponCreation, collectionLog, collectionLogSync, pets, combatTiers, pbs);
+		overlayManager.add(npcOverrideOverlay);
+		registered = Arrays.asList(parties, loot, weaponCreation, collectionLog, collectionLogSync, pets, combatTiers, pbs, npcOverride);
 		data.addListener(connectionListener);
 		data.validate();
 		executor.execute(() -> evidence.pruneUploaded(config.retentionDays()));
@@ -148,6 +153,7 @@ public class AnchorPlugin extends Plugin
 		overlayManager.remove(collectionLogSyncOverlay);
 		overlayManager.remove(eventAlertOverlay);
 		overlayManager.remove(bingoEventOverlay);
+		overlayManager.remove(npcOverrideOverlay);
 		eventAlerts.resetStateForWorldHopOrLogin();
 		bingo.clear();
 		activePlayerName = null;
@@ -186,8 +192,9 @@ public class AnchorPlugin extends Plugin
 		if (!AnchorConfig.GROUP.equals(event.getGroup())) return;
 		switch (event.getKey())
 		{
-			case "authenticationCode": firstConnectionSyncedAccount = null; data.validate(); updateFeatureActivation(); break;
+			case "authenticationCode": npcOverride.clear(); firstConnectionSyncedAccount = null; data.validate(); updateFeatureActivation(); break;
 			case "animatedBanner": panel.refreshBanner(); break;
+			case "deathTracking": panel.refreshDeathTrackingSetting(); break;
 			case "eventAlerts": eventAlerts.resetStateForWorldHopOrLogin(); break;
 			case "refreshProfile": if (Boolean.parseBoolean(event.getNewValue())) { refreshCurrentPlayer(); resetAction(event.getKey()); } break;
 			case "retryOutbox": if (Boolean.parseBoolean(event.getNewValue())) { if (featuresActive) pipeline.retryAll(); resetAction(event.getKey()); } break;
@@ -247,6 +254,7 @@ public class AnchorPlugin extends Plugin
 	{
 		if (!featuresActive) return;
 		featuresActive = false;
+		npcOverride.clear();
 		weaponCreation.reset();
 		if (registered != null) for (Object listener : registered) eventBus.unregister(listener);
 		collectionLogRefreshButton.shutDown();

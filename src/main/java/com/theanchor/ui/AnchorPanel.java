@@ -50,6 +50,7 @@ import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.ImageIcon;
 import javax.swing.Icon;
+import javax.swing.JCheckBox;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JDialog;
@@ -119,6 +120,7 @@ public class AnchorPanel extends PluginPanel {
 	private final LeaderboardPanel leaderboardsPage;
 	private final java.util.Map<String, JButton> navigationTabs = new java.util.LinkedHashMap<>();
 	private final JPanel settingsPage = verticalPanel();
+	private final JCheckBox deathTrackingSetting = new JCheckBox("Death Tracking");
 	private boolean rotmExpanded = true;
 	private boolean botwExpanded = true;
 	private boolean sotwExpanded = true;
@@ -243,6 +245,21 @@ public class AnchorPanel extends PluginPanel {
 		}
 		settingsPage.add(actions);
 
+		JPanel npcOverride = card();
+		npcOverride.add(label("NPC Override", true));
+		deathTrackingSetting.setOpaque(false);
+		deathTrackingSetting.setForeground(Color.WHITE);
+		deathTrackingSetting.setAlignmentX(Component.LEFT_ALIGNMENT);
+		deathTrackingSetting.setSelected(config.deathTracking());
+		deathTrackingSetting.addActionListener(event ->
+			configManager.setConfiguration(AnchorConfig.GROUP, "deathTracking", deathTrackingSetting.isSelected()));
+		npcOverride.add(deathTrackingSetting);
+		npcOverride.add(muted("Report your deaths to Anchor."));
+		settingsPage.add(npcOverride);
+	}
+
+	public void refreshDeathTrackingSetting() {
+		SwingUtilities.invokeLater(() -> deathTrackingSetting.setSelected(config.deathTracking()));
 	}
 
 	private JButton configActionButton(String text, String key, boolean primary) {

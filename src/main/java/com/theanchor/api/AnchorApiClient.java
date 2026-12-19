@@ -6,6 +6,7 @@ package com.theanchor.api;
 
 import com.google.gson.Gson;
 import com.theanchor.AnchorConfig;
+import com.theanchor.npcoverride.NpcOverrideConfig;
 import com.theanchor.model.AnchorModels;
 import java.io.IOException;
 import java.net.URLEncoder;
@@ -201,6 +202,20 @@ public class AnchorApiClient
 		get("/api/runelite/submissions?player=" + encode(player), true, AnchorModels.SubmissionSummary[].class, callback);
 	}
 
+	private static final String NPC_OVERRIDE_PATH = "/api/runelite/npc-override";
+
+	public void getNpcOverride(String connection, ResultCallback<NpcOverrideConfig> callback)
+	{
+		execute(newRequest(NPC_OVERRIDE_PATH + "?targetEncounters=1&encounterSummary=1", false).header("Authorization", "Bearer " + connection)
+			.get().build(), NpcOverrideConfig.class, callback, null);
+	}
+
+	public void submitNpcOverrideDeath(String connection, String json, ResultCallback<Map> callback)
+	{
+		execute(newRequest(NPC_OVERRIDE_PATH, false).header("Authorization", "Bearer " + connection)
+			.post(RequestBody.create(JSON, json)).build(), Map.class, callback, null);
+	}
+
 	private <T> void get(String path, boolean authenticated, Class<T> type, ResultCallback<T> callback)
 	{
 		execute(newRequest(path, authenticated).get().build(), type, callback, null);
@@ -256,7 +271,8 @@ public class AnchorApiClient
 				try (Response ignored = response)
 				{
 					body = response.body() == null ? "" : response.body().string();
-					if (!response.isSuccessful() && response.code() != 409)
+					if (!response.isSuccessful() && (response.code() != 409
+						|| NPC_OVERRIDE_PATH.equals(request.url().encodedPath())))
 					{
 						journalResponse(requestId, request, startedAt, response.code(), body, safeError(response.code()));
 						log.error("Anchor API returned HTTP {} for {} {}: {}", response.code(), request.method(),
