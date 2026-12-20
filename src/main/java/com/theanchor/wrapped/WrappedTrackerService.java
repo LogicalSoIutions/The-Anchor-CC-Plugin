@@ -859,10 +859,7 @@ public class WrappedTrackerService
 		synchronized (stateLock)
 		{
 			WrappedModels.BankDelta bank = ensureBank(ensureActiveBatchLocked());
-			bank.latestValueGp = totalGp;
-			bank.observedAt = nowIso;
-			if (bank.peakValueGp == null || totalGp > bank.peakValueGp) bank.peakValueGp = totalGp;
-			if (bank.minValueGp == null || totalGp < bank.minValueGp) bank.minValueGp = totalGp;
+			bank.observe(totalGp, nowIso);
 		}
 	}
 
@@ -889,13 +886,39 @@ public class WrappedTrackerService
 		drainPendingQueue();
 	}
 
+	// Recheck consent after an offline session and between asynchronous retries.
+	static WrappedModels.WrappedBatchRequest nextAllowedBatch(
+		List<WrappedModels.WrappedBatchRequest> pending, AnchorConfig config)
+	{
+		if (!config.wrappedEnabled()) return null;
+		while (!pending.isEmpty())
+		{
+			WrappedModels.WrappedBatchRequest batch = pending.get(0);
+			if (!config.wrappedCombat()) batch.combat = null;
+			if (!config.wrappedLoot()) batch.loot = null;
+			if (!config.wrappedHabits()) batch.habits = null;
+			if (!config.wrappedSkilling()) batch.skilling = null;
+			if (!config.wrappedClanChat()) batch.clanChat = null;
+			if (!config.wrappedGeVolume()) batch.ge = null;
+			if (!config.wrappedBankValue()) batch.bank = null;
+			if (batch.hasAnyData()) return batch;
+			pending.remove(0);
+		}
+		return null;
+	}
+
 	private void drainPendingQueue()
 	{
 		WrappedModels.WrappedBatchRequest next;
 		synchronized (stateLock)
 		{
 			if (uploadInFlight || accountState == null || accountState.pending.isEmpty()) return;
-			next = accountState.pending.get(0);
+			next = nextAllowedBatch(accountState.pending, config);
+			if (next == null)
+			{
+				persistStateToDiskLocked();
+				return;
+			}
 			uploadInFlight = true;
 		}
 		api.syncWrapped(next, result ->

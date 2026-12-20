@@ -151,10 +151,20 @@ public final class WrappedModels
 
 	public static final class BankDelta
 	{
+		public Long startValueGp;
 		public Long latestValueGp;
 		public Long peakValueGp;
 		public Long minValueGp;
 		public String observedAt;
+
+		public void observe(long value, String at)
+		{
+			if (startValueGp == null) startValueGp = latestValueGp == null ? value : latestValueGp;
+			latestValueGp = value;
+			observedAt = at;
+			if (peakValueGp == null || value > peakValueGp) peakValueGp = value;
+			if (minValueGp == null || value < minValueGp) minValueGp = value;
+		}
 
 		public boolean isEmpty()
 		{
