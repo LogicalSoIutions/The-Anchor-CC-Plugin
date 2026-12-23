@@ -23,6 +23,7 @@ sourceSets {
 
 dependencies {
 	testImplementation 'junit:junit:4.13.2'
+	testImplementation 'org.mockito:mockito-core:5.23.0'
 	testImplementation group: 'net.runelite', name: 'client', version: runeLiteVersion
 	compileOnly group: 'net.runelite', name: 'client', version: runeLiteVersion
 	compileOnly 'org.projectlombok:lombok:1.18.30'
@@ -36,12 +37,6 @@ group = 'com.theanchor'
 def pluginProperties = new Properties()
 file('runelite-plugin.properties').withInputStream { pluginProperties.load(it) }
 version = pluginProperties.getProperty('version')
-
-tasks.named('processResources') {
-	from('runelite-plugin.properties') {
-		into 'com/theanchor'
-	}
-}
 
 tasks.withType(JavaCompile).configureEach {
 	options.encoding = 'UTF-8'

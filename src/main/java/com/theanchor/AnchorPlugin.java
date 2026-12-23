@@ -10,6 +10,7 @@ import com.theanchor.diary.PvmDiaryContractService;
 import com.theanchor.evidence.EventPipeline;
 import com.theanchor.evidence.EvidenceStore;
 import com.theanchor.collection.CollectionLogSyncService;
+import com.theanchor.events.CollectionItemResolver;
 import com.theanchor.events.CollectionLogEventListener;
 import com.theanchor.events.CombatTierEventListener;
 import com.theanchor.events.LootEventListener;
@@ -113,6 +114,7 @@ public class AnchorPlugin extends Plugin
 	@Inject private WeaponCreationEventListener weaponCreation;
 	@Inject private CollectionLogEventListener collectionLog;
 	@Inject private PetEventListener pets;
+	@Inject private CollectionItemResolver collectionItems;
 	@Inject private CombatTierEventListener combatTiers;
 	@Inject private WrappedTrackerService wrappedTracker;
 	private NavigationButton navigation;
@@ -287,6 +289,7 @@ public class AnchorPlugin extends Plugin
 			for (Object listener : registered) eventBus.register(listener);
 			collectionLogAutoSync.startUp();
 			collectionLogRefreshButton.startUp();
+			clientThread.invokeLater(collectionItems::prepare);
 			bingo.refresh();
 			pbs.onLogin();
 			diaryCapture.onLogin();

@@ -18,14 +18,11 @@ import javax.inject.Singleton;
 import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
 import net.runelite.api.ScriptID;
-import net.runelite.api.ItemComposition;
 import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.ScriptPostFired;
 import net.runelite.api.gameval.VarClientID;
 import net.runelite.client.eventbus.Subscribe;
-import net.runelite.client.game.ItemManager;
 import net.runelite.client.util.Text;
-import net.runelite.http.api.item.ItemPrice;
 
 @Singleton
 public class CollectionLogEventListener
@@ -33,7 +30,7 @@ public class CollectionLogEventListener
 	private static final Pattern PATTERN = Pattern.compile("New item added to your collection log: (.+)", Pattern.CASE_INSENSITIVE);
 	@Inject private RewardObservations rewards;
 	@Inject private Client client;
-	@Inject private ItemManager itemManager;
+	@Inject private CollectionItemResolver itemResolver;
 	@Inject private PartyTracker parties;
 	private final AtomicBoolean popupStarted = new AtomicBoolean();
 	/** Chat and popup notifications for one unlock can be separated by several seconds. */
@@ -61,7 +58,7 @@ public class CollectionLogEventListener
 	private void capture(String itemName, String detectionSource)
 	{
 		if (client.getLocalPlayer() == null || !acceptNotification(itemName, System.currentTimeMillis())) return;
-		List<AnchorModels.Item> items = collectionLogItems(itemName);
+		List<AnchorModels.Item> items = Collections.singletonList(itemResolver.resolve(itemName));
 		HashMap<String, Object> details = new HashMap<>();
 		details.put("itemName", itemName);
 		details.put("detectionSource", detectionSource);
@@ -87,53 +84,5 @@ public class CollectionLogEventListener
 		source.type = "collection_log";
 		source.name = "Collection Log";
 		return source;
-	}
-
-	private List<AnchorModels.Item> collectionLogItems(String itemName)
-	{
-		try
-		{
-			int itemId = 0;
-			List<ItemPrice> matches = itemManager != null ? itemManager.search(itemName) : null;
-			if (matches != null && !matches.isEmpty())
-			{
-				for (ItemPrice match : matches)
-				{
-					ItemComposition composition = itemManager.getItemComposition(match.getId());
-					if (composition != null && itemName.equalsIgnoreCase(composition.getName()) && composition.getNote() == -1)
-					{
-						itemId = match.getId();
-						break;
-					}
-				}
-			}
-
-			AnchorModels.Item item = new AnchorModels.Item();
-			item.itemId = itemId;
-			item.name = itemName;
-			item.quantity = 1;
-
-			if (itemId > 0 && itemManager != null)
-			{
-				long price = itemManager.getItemPrice(itemId);
-				if (price <= 0)
-				{
-					try { price = itemManager.getItemPriceWithSource(itemId, true); } catch (Throwable ignored) {}
-				}
-				item.unitGeValue = price;
-				item.totalGeValue = price;
-				ItemComposition composition = itemManager.getItemComposition(itemId);
-				if (composition != null) { item.tradeable = composition.isTradeable(); item.stackable = composition.isStackable(); }
-			}
-
-			return Collections.singletonList(item);
-		}
-		catch (RuntimeException ignored)
-		{
-			AnchorModels.Item fallback = new AnchorModels.Item();
-			fallback.name = itemName;
-			fallback.quantity = 1;
-			return Collections.singletonList(fallback);
-		}
 	}
 }

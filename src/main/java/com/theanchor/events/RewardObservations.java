@@ -18,11 +18,13 @@ import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 import javax.inject.Inject;
 import javax.inject.Singleton;
+import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Client;
 import net.runelite.api.events.GameTick;
 import net.runelite.client.eventbus.Subscribe;
 
 /** Correlates reward signals on the client thread, where RuneLite delivers the observations. */
+@Slf4j
 @Singleton
 public class RewardObservations
 {
@@ -88,12 +90,13 @@ public class RewardObservations
 			type, source, items, details, bingo.canCapture() ? bingo.rulesVersion() : null, pipeline.captureProof()));
 	}
 
-	@Subscribe public void onGameTick(GameTick event)
+	@Subscribe public void onGameTick(GameTick event) { tick(System.currentTimeMillis()); }
+
+	void tick(long now)
 	{
 		if (client.getLocalPlayer() == null) return;
 		long account = client.getAccountHash();
 		int world = client.getWorld();
-		long now = System.currentTimeMillis();
 		signals.removeIf(signal -> signal.account != account || signal.world != world);
 		rewards.removeIf(reward -> reward.account != account || reward.world != world);
 		// Prefer the game pet signal when the same pet also unlocked a log slot.
@@ -147,6 +150,11 @@ public class RewardObservations
 		boolean includeParty = !pet && BossRegistry.isRaid(entrySource.name);
 		List<AnchorModels.Item> observed = reward.actualLoot
 			? matchingItems(reward.items, signal.items) : signal.items;
+		for (AnchorModels.Item item : signal.items)
+		{
+			if (item.itemId == 0 && reward.actualLoot) copyLootId(item, observed);
+			if (item.itemId == 0) log.debug("Unresolved {} item name: \"{}\"", signal.type, item.name);
+		}
 		boolean sameRules = signal.bingoRulesVersion != null && Objects.equals(signal.bingoRulesVersion, bingo.rulesVersion());
 		if (!ambiguous && sameRules && (pet ? bingo.shouldCapturePet(source == null ? null : source.id, source == null ? null : source.name,
 			signal.items.stream().map(item -> item.itemId).collect(Collectors.toList()))
@@ -195,7 +203,7 @@ public class RewardObservations
 		boolean pet = "pet".equals(trigger);
 		BingoCandidate existingCandidate = reward.candidate;
 		boolean petProofSupersedesItem = pet && existingCandidate != null && !"pet".equals(existingCandidate.details.get("trigger"))
-			&& existingCandidate.items.stream().allMatch(item -> items.stream().anyMatch(petItem -> sameItem(item, petItem)));
+			&& existingCandidate.items.stream().allMatch(item -> items.stream().anyMatch(petItem -> sameReward(item, petItem)));
 		if (existingCandidate == null || petProofSupersedesItem)
 		{
 			Map<String, Object> bingoDetails = new HashMap<>();
@@ -243,17 +251,46 @@ public class RewardObservations
 		return source;
 	}
 
+	/** Loot has real IDs, so it can settle a name that is unknown or shared by several log items. */
+	private static void copyLootId(AnchorModels.Item item, List<AnchorModels.Item> loot)
+	{
+		AnchorModels.Item match = null;
+		for (AnchorModels.Item candidate : loot)
+		{
+			if (candidate.itemId <= 0 || !sameName(candidate, item)) continue;
+			if (match != null && match.itemId != candidate.itemId) return;
+			match = candidate;
+		}
+		if (match == null) return;
+		item.itemId = match.itemId;
+		item.tradeable = match.tradeable;
+		item.stackable = match.stackable;
+		item.unitGeValue = match.tradeable ? match.unitGeValue : 0;
+		item.totalGeValue = item.unitGeValue * item.quantity;
+	}
+
 	private static List<AnchorModels.Item> matchingItems(List<AnchorModels.Item> actual, List<AnchorModels.Item> signal)
 	{
 		List<AnchorModels.Item> matches = new ArrayList<>();
 		for (AnchorModels.Item item : actual)
-			if (signal.stream().anyMatch(unlock -> sameItem(item, unlock))) matches.add(item);
+			if (signal.stream().anyMatch(unlock -> sameReward(item, unlock))) matches.add(item);
 		return matches;
 	}
 
 	private static boolean sameItem(AnchorModels.Item left, AnchorModels.Item right)
 	{
 		if (left.itemId > 0 && right.itemId > 0) return left.itemId == right.itemId;
+		return sameName(left, right);
+	}
+
+	/** A log slot can use a different ID than the dropped item, so equal names still mean one reward. */
+	private static boolean sameReward(AnchorModels.Item left, AnchorModels.Item right)
+	{
+		return sameItem(left, right) || sameName(left, right);
+	}
+
+	private static boolean sameName(AnchorModels.Item left, AnchorModels.Item right)
+	{
 		return left.name != null && right.name != null && left.name.equalsIgnoreCase(right.name);
 	}
 

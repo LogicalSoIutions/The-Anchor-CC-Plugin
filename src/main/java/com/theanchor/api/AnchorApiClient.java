@@ -54,7 +54,7 @@ public class AnchorApiClient
 
 	private static String loadPluginVersion()
 	{
-		try (InputStream stream = AnchorApiClient.class.getResourceAsStream("/com/theanchor/runelite-plugin.properties"))
+		try (InputStream stream = AnchorApiClient.class.getResourceAsStream("/com/theanchor/version.properties"))
 		{
 			if (stream != null)
 			{
@@ -63,7 +63,7 @@ public class AnchorApiClient
 				String version = properties.getProperty("version", "").trim();
 				if (!version.isEmpty()) return version;
 			}
-			log.warn("The Anchor plugin version is missing from the packaged properties");
+			log.warn("The Anchor plugin version is missing from the packaged resources");
 		}
 		catch (IOException error)
 		{

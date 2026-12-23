@@ -25,7 +25,6 @@ import net.runelite.api.gameval.ItemID;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.util.Text;
-import net.runelite.http.api.item.ItemPrice;
 
 @Singleton
 public class PetEventListener
@@ -46,6 +45,7 @@ public class PetEventListener
 	private final EventDeduplicator notifications = new EventDeduplicator(8_000L);
 	@Inject private Client client;
 	@Inject private ItemManager itemManager;
+	@Inject private CollectionItemResolver itemResolver;
 	private String pendingPetMessage;
 	private long pendingPetAt;
 	private String recentCollectionItem;
@@ -291,7 +291,6 @@ public class PetEventListener
 		{
 			try
 			{
-				// The GE price search can omit untradeable pets.
 				if ("Heron".equalsIgnoreCase(petName))
 				{
 					ItemComposition composition = itemManager.getItemComposition(ItemID.SKILLPETFISH);
@@ -301,27 +300,13 @@ public class PetEventListener
 						return result;
 					}
 				}
-				List<ItemPrice> matches = itemManager.search(petName);
-				if (matches != null)
-				{
-					for (ItemPrice match : matches)
-					{
-						ItemComposition composition = itemManager.getItemComposition(match.getId());
-						if (composition == null || !petName.equalsIgnoreCase(composition.getName())
-							|| composition.getNote() != -1) continue;
-						result.add(petItem(match.getId(), composition));
-						return result;
-					}
-				}
 			}
 			catch (RuntimeException ignored) { }
 		}
-		// Keep a name-only item for untradeable pets so RewardObservations can
+		// Unresolved pets keep a name-only item so RewardObservations can still
 		// correlate the pet signal with its matching collection-log unlock.
-		AnchorModels.Item fallback = new AnchorModels.Item();
-		fallback.name = petName;
-		fallback.quantity = 1;
-		result.add(fallback);
+		// Message cleanup strips the final period that belongs to "Vet'ion jr.".
+		result.add(itemResolver.resolve(PetItems.isPet(petName + ".") ? petName + "." : petName));
 		return result;
 	}
 
