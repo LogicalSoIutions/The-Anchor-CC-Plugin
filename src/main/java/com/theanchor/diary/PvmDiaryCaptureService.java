@@ -278,6 +278,11 @@ public class PvmDiaryCaptureService
 				completion.activity, details.get("activityId"), completion.teamSize);
 			return;
 		}
+		if (!isFullClanTeam(party, completion.teamSize))
+		{
+			log.debug("Skipped diary capture for {}: diary teams must be all clan members", details.get("activityId"));
+			return;
+		}
 		details.put("record", completion);
 		details.put("autoSubmit", true);
 		AnchorModels.Source source = new AnchorModels.Source();
@@ -300,6 +305,11 @@ public class PvmDiaryCaptureService
 		source.type = "activity";
 		source.name = "Doom of Mokhaiotl";
 		pipeline.capture("diary", "doom|wave|" + completedDoomDelve, source, null, details, party);
+	}
+
+	static boolean isFullClanTeam(AnchorModels.Party party, int teamSize)
+	{
+		return teamSize == 1 || party.detectedClanMemberCount == teamSize;
 	}
 
 	private AnchorModels.Party verifiedParty(String activity, int teamSize)
