@@ -207,7 +207,11 @@ public final class AnchorModels
 		public boolean completed;
 	}
 
-	public static final class PvmDiarySubmission { }
+	public static final class PvmDiarySubmission
+	{
+		public String activityId;
+		public Long result;
+	}
 
 	/** Versioned, server-authoritative activity definitions for diary evidence. */
 	public static final class PvmDiaryContract

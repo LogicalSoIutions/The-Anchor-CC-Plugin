@@ -76,6 +76,28 @@ public class PvmDiaryContractService
 		return meetsTarget(activity, integer(rawResult));
 	}
 
+	/** False when every tier this result reaches is already completed or waiting for review. */
+	public boolean addsProgress(java.util.Map<String, Object> details, AnchorModels.PvmDiaryStatus status)
+	{
+		if (status == null) return true;
+		Object activityId = details.get("activityId");
+		AnchorModels.PvmDiaryContractActivity activity = supportedActivity((String) activityId, integer(details.get("teamSize")).intValue());
+		if (activity == null || activity.tiers == null) return true;
+		Long result = integer(details.get("result"));
+		for (AnchorModels.PvmDiaryTier tier : activity.tiers)
+		{
+			if (tier == null || !meetsTier(activity, tier, result)) continue;
+			boolean completed = status.activities != null && status.activities.stream()
+				.filter(entry -> entry != null && activityId.equals(entry.id) && entry.tiers != null)
+				.flatMap(entry -> entry.tiers.stream())
+				.anyMatch(entry -> entry != null && entry.completed && java.util.Objects.equals(entry.tier, tier.tier));
+			boolean waiting = status.pendingSubmissions != null && status.pendingSubmissions.stream()
+				.anyMatch(entry -> entry != null && activityId.equals(entry.activityId) && meetsTier(activity, tier, entry.result));
+			if (!completed && !waiting) return true;
+		}
+		return false;
+	}
+
 	private static Long integer(Object value)
 	{
 		if (!(value instanceof Number)) return null;
@@ -96,18 +118,17 @@ public class PvmDiaryContractService
 		if (activity.tiers == null) return false;
 		for (AnchorModels.PvmDiaryTier tier : activity.tiers)
 		{
-			if (tier == null) continue;
-			if ("completion".equals(activity.kind))
-			{
-				if (result == null && tier.target == null) return true;
-			}
-			else if (result != null && result > 0 && tier.target != null && tier.target > 0)
-			{
-				if ("time".equals(activity.kind) && result <= tier.target) return true;
-				if ("wave".equals(activity.kind) && result >= tier.target) return true;
-			}
+			if (tier != null && meetsTier(activity, tier, result)) return true;
 		}
 		return false;
+	}
+
+	private static boolean meetsTier(AnchorModels.PvmDiaryContractActivity activity, AnchorModels.PvmDiaryTier tier, Long result)
+	{
+		if ("completion".equals(activity.kind)) return result == null && tier.target == null;
+		if (result == null || result <= 0 || tier.target == null || tier.target <= 0) return false;
+		if ("time".equals(activity.kind)) return result <= tier.target;
+		return "wave".equals(activity.kind) && result >= tier.target;
 	}
 
 	private static java.util.Map<String, Object> details(String activityId, String resultKind, Long result,

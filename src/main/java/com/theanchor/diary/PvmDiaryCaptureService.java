@@ -2,6 +2,7 @@ package com.theanchor.diary;
 
 import com.theanchor.evidence.EventPipeline;
 import com.theanchor.model.AnchorModels;
+import com.theanchor.service.AnchorDataService;
 import com.theanchor.service.PartyTracker;
 import com.theanchor.service.PvmChat;
 import java.util.Map;
@@ -59,6 +60,7 @@ public class PvmDiaryCaptureService
 	@Inject private EventPipeline pipeline;
 	@Inject private PvmDiaryContractService diaryContract;
 	@Inject private PartyTracker parties;
+	@Inject private AnchorDataService data;
 
 	// CoX emits "Congratulations - your raid is complete!" (FRIENDSCHATNOTIFICATION)
 	// followed immediately on the same tick by "Your completed Chambers of Xeric[ Challenge Mode] count is:"
@@ -259,6 +261,12 @@ public class PvmDiaryCaptureService
 				completion.activity, completion.variant, completion.teamSize, completion.durationMillis, invocation);
 			return;
 		}
+		// A team run can still earn a tier for a teammate, so only solo repeats are skipped.
+		if (completion.teamSize == 1 && !diaryContract.addsProgress(details, data.pvmDiaryStatus()))
+		{
+			log.debug("Skipped diary capture for {}: no new tier", details.get("activityId"));
+			return;
+		}
 		AnchorModels.Party party = completion.teamSize == 1
 			? verifiedParty(completion.activity, 1)
 			: "Chambers of Xeric".equals(completion.activity)
@@ -284,7 +292,7 @@ public class PvmDiaryCaptureService
 	private void captureCompletedDoomDelve(int completedDoomDelve)
 	{
 		Map<String, Object> details = diaryContract.detailsForWave(completedDoomDelve, UUID.randomUUID().toString());
-		if (details == null) return;
+		if (details == null || !diaryContract.addsProgress(details, data.pvmDiaryStatus())) return;
 		AnchorModels.Party party = verifiedParty("Doom of Mokhaiotl", 1);
 		if (party == null) return;
 		details.put("autoSubmit", true);
