@@ -4,7 +4,6 @@
  */
 package com.theanchor.events;
 
-import com.theanchor.evidence.EventDeduplicator;
 import com.theanchor.model.AnchorModels;
 import com.theanchor.service.BossRegistry;
 import java.util.ArrayList;
@@ -41,31 +40,75 @@ public class PetEventListener
 		"^Delve level:\\s*[1-9][0-9]*\\s+duration:\\s*[0-9]+(?::[0-9]{2})+(?:\\.[0-9]+)?(?=\\s|[.!]|$)",
 		Pattern.CASE_INSENSITIVE);
 	private static final Pattern CLAN_SOURCE_PATTERN = Pattern.compile("\\s+from\\s+(.+?)[.!…]*$", Pattern.CASE_INSENSITIVE);
+	private static final long BOSS_NAME_MILLIS = 5_000L;
+	private static final long UNNAMED_MILLIS = 10_000L;
+	private static final long ROLL_MILLIS = 30_000L;
 	@Inject private RewardObservations rewards;
-	private final EventDeduplicator notifications = new EventDeduplicator(8_000L);
 	@Inject private Client client;
 	@Inject private ItemManager itemManager;
 	@Inject private CollectionItemResolver itemResolver;
-	private String pendingPetMessage;
-	private long pendingPetAt;
-	private String recentCollectionItem;
-	private long recentCollectionAt;
+	private PetRoll roll;
 	private AnchorModels.Source recentBossSource;
 	private long recentBossAt;
-	private String recentNamedPet;
-	private long recentNamedPetAt;
+
+	/**
+	 * One pet produces several chat messages in any order, some without its name and some
+	 * seconds late. They all join one roll, which is submitted once.
+	 */
+	private static final class PetRoll
+	{
+		private final String message;
+		private final long startedAt;
+		private String petName;
+		private boolean submitted;
+
+		private PetRoll(String message, long startedAt)
+		{
+			this.message = message;
+			this.startedAt = startedAt;
+		}
+	}
+
+	private void observePet(String message, String petName)
+	{
+		long now = System.currentTimeMillis();
+		boolean named = petName != null && !petName.isBlank();
+		if (roll == null || now - roll.startedAt >= ROLL_MILLIS
+			|| (named && roll.petName != null && !petKey(petName).equals(petKey(roll.petName))))
+			roll = new PetRoll(message, now);
+		if (named && roll.petName == null) roll.petName = petName;
+		if (roll.petName != null) submit(roll.petName);
+	}
 
 	@Subscribe public void onGameTick(GameTick event)
 	{
-		if (pendingPetMessage != null && System.currentTimeMillis() - pendingPetAt > 5000L)
-		{
-			// Duplicate rolls may never produce a collection-log or named clan message.
-			String message = pendingPetMessage;
-			pendingPetMessage = null;
-			AnchorModels.Source source = currentBossSource();
-			String petName = PetItems.forBoss(source == null ? null : source.name);
-			capturePet(message, petName == null ? "Unknown pet" : normalizePetName(petName));
-		}
+		// Duplicate pets may never be named in chat; fall back to the boss, then to no name.
+		if (roll == null || roll.submitted) return;
+		long waited = System.currentTimeMillis() - roll.startedAt;
+		if (waited <= BOSS_NAME_MILLIS) return;
+		AnchorModels.Source source = currentBossSource();
+		String petName = PetItems.forBoss(source == null ? null : source.name);
+		if (petName != null) submit(petName);
+		else if (waited > UNNAMED_MILLIS) submit("Unknown pet");
+	}
+
+	private void submit(String petName)
+	{
+		if (roll.submitted || client.getLocalPlayer() == null) return;
+		roll.submitted = true;
+		boolean duplicate = isDuplicatePetMessage(roll.message);
+		HashMap<String, Object> details = new HashMap<>();
+		details.put("message", roll.message);
+		details.put("petName", petName);
+		details.put("duplicate", duplicate);
+		details.put("obtained", !duplicate);
+		rewards.observePet(currentBossSource(), petItems(petName), details);
+	}
+
+	/** Messages spell the same pet differently, such as "Vet'ion jr." and "Vet'ion jr". */
+	private static String petKey(String petName)
+	{
+		return petName.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]", "");
 	}
 
 	@Subscribe public void onChatMessage(ChatMessage event)
@@ -92,55 +135,21 @@ public class PetEventListener
 			String petName = normalizePetName(namedMatcher.group("pet"));
 			Matcher sourceMatcher = CLAN_SOURCE_PATTERN.matcher(message);
 			if (sourceMatcher.find()) rememberBoss(sourceMatcher.group(1));
-			long now = System.currentTimeMillis();
-			recentNamedPet = petName;
-			recentNamedPetAt = now;
-			if (pendingPetMessage != null && now - pendingPetAt <= 5000L)
-			{
-				capturePet(pendingPetMessage, petName);
-				pendingPetMessage = null;
-			}
-			else
-			{
-				// The clan notification is the only signal available for some clients.
-				// Capture it directly; the pet-name key prevents a later game signal
-				// from creating a second pet submission.
-				capturePet(message, petName);
-			}
-			pendingPetMessage = null;
+			observePet(message, petName);
 			return;
 		}
 		Matcher untradeableMatcher = UNTRADEABLE_DROP_PATTERN.matcher(message);
 		if (untradeableMatcher.find())
 		{
 			String itemName = normalizePetName(untradeableMatcher.group(1));
-			if (PetItems.isPet(itemName))
-			{
-				long now = System.currentTimeMillis();
-				if (pendingPetMessage != null && now - pendingPetAt <= 5000L)
-				{
-					capturePet(pendingPetMessage, itemName);
-					pendingPetMessage = null;
-				}
-				else
-				{
-					capturePet(message, itemName);
-				}
-			}
+			if (PetItems.isPet(itemName)) observePet(message, itemName);
 			return;
 		}
 		Matcher collectionMatcher = COLLECTION_LOG_PATTERN.matcher(message);
 		if (collectionMatcher.find())
 		{
 			String itemName = collectionMatcher.group(1).trim();
-			if (!PetItems.isPet(itemName)) return;
-			recentCollectionItem = itemName;
-			recentCollectionAt = System.currentTimeMillis();
-			if (pendingPetMessage != null && recentCollectionAt - pendingPetAt <= 5000L)
-			{
-				capturePet(pendingPetMessage, recentCollectionItem);
-				pendingPetMessage = null;
-			}
+			if (PetItems.isPet(itemName)) observePet(message, itemName);
 			return;
 		}
 
@@ -149,29 +158,7 @@ public class PetEventListener
 		String petName = standardNotification
 			? normalizePetName(firstNonBlank(matcher.group(1), matcher.group(2)))
 			: namedPet(message);
-		if (petName != null && !petName.isBlank())
-		{
-			capturePet(message, petName);
-			return;
-		}
-		if (standardNotification || NAMED_PET_PATTERN.matcher(message).find())
-		{
-			if (recentNamedPet != null && System.currentTimeMillis() - recentNamedPetAt <= 5000L)
-			{
-				// The local player's named clan notification already captured this roll.
-				return;
-			}
-			else if (recentCollectionItem != null && System.currentTimeMillis() - recentCollectionAt <= 5000L)
-			{
-				capturePet(message, recentCollectionItem);
-				recentCollectionItem = null;
-			}
-			else
-			{
-				pendingPetMessage = message;
-				pendingPetAt = System.currentTimeMillis();
-			}
-		}
+		if (standardNotification || petName != null) observePet(message, petName);
 	}
 
 	static String extractPetName(String message)
@@ -205,20 +192,6 @@ public class PetEventListener
 	{
 		Matcher matcher = NAMED_PET_PATTERN.matcher(message);
 		return matcher.find() ? normalizePetName(matcher.group("pet")) : null;
-	}
-
-	private void capturePet(String message, String petName)
-	{
-		HashMap<String, Object> details = new HashMap<>(); details.put("message", message); details.put("petName", petName);
-		boolean duplicate = isDuplicatePetMessage(message);
-		details.put("duplicate", duplicate);
-		details.put("obtained", !duplicate);
-		AnchorModels.Source source = currentBossSource();
-		String dedupeKey = petName == null ? message.toLowerCase(java.util.Locale.ROOT) : petName.toLowerCase(java.util.Locale.ROOT);
-		if (client.getLocalPlayer() == null
-			|| !notifications.accept(client.getAccountHash() + "|" + client.getWorld() + "|" + dedupeKey,
-				System.currentTimeMillis())) return;
-		rewards.observePet(source, petItems(petName), details);
 	}
 
 	static boolean isDuplicatePetMessage(String message)

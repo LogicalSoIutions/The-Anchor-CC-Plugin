@@ -48,6 +48,7 @@ import javax.inject.Inject;
 import javax.inject.Named;
 import javax.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
+import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
 import net.runelite.api.events.ChatMessage;
@@ -296,6 +297,9 @@ public class AnchorPlugin extends Plugin
 			wrappedTracker.onActivated(name, client.getAccountHash());
 			pipeline.retryAll();
 			pipeline.refreshStatuses(name);
+			if ("false".equals(configManager.getConfiguration("runelite", "loottrackerplugin")))
+				client.addChatMessage(ChatMessageType.CONSOLE, "The Anchor",
+					"Turn on RuneLite's Loot Tracker plugin so The Anchor can submit your loot.", "The Anchor");
 		}
 		syncFirstConnectionData();
 	}

@@ -132,6 +132,27 @@ public class RewardObservationsTest
 			events.stream().map(event -> event.items.get(0).itemId).collect(Collectors.toList()));
 	}
 
+	@Test
+	public void clanBroadcastWithoutTheFinalPeriodIsTheSamePet() throws Exception
+	{
+		Player local = mock(Player.class);
+		when(local.getName()).thenReturn("SasiroJr");
+		doReturn(local).when(client).getLocalPlayer();
+		PetEventListener pets = new PetEventListener();
+		inject(pets, "rewards", rewards);
+		inject(pets, "client", client);
+		inject(pets, "itemManager", fake.manager);
+		inject(pets, "itemResolver", fake.resolver());
+		pets.onChatMessage(chat("You have a funny feeling like you're being followed."));
+		pets.onChatMessage(chat("New item added to your collection log: Vet'ion jr."));
+		ChatMessage broadcast = chat("SasiroJr has a funny feeling like  being followed: Vet'ion jr. at  killcount (Vet'ion),"
+			+ "  killcount (Calvar'ion) from Vet'ion.");
+		broadcast.setType(ChatMessageType.CLAN_MESSAGE);
+		pets.onChatMessage(broadcast);
+		rewards.tick(System.currentTimeMillis() + 8_500L);
+		assertEquals("Vet'ion jr.", only("pet").name);
+	}
+
 	private void loot(AnchorModels.Item... items)
 	{
 		AnchorModels.Source source = new AnchorModels.Source();

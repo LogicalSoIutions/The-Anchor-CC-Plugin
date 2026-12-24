@@ -78,7 +78,8 @@ public class PvmDiaryCaptureService
 		pendingCoxCompletion = null;
 		pendingTzhaarActivity = null;
 		pendingTzhaarDurationMillis = null;
-		diaryContract.refresh();
+		// Uploads left from last session wait for the contract.
+		diaryContract.refresh(pipeline::retryAll);
 	}
 
 	@Subscribe public void onGameTick(GameTick event)

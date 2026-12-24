@@ -15,7 +15,6 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -44,7 +43,6 @@ import net.runelite.api.Item;
 import net.runelite.api.ItemComposition;
 import net.runelite.api.ItemContainer;
 import net.runelite.api.NPC;
-import net.runelite.api.NPCComposition;
 import net.runelite.api.Player;
 import net.runelite.api.Skill;
 import net.runelite.api.WidgetNode;
@@ -64,15 +62,11 @@ import net.runelite.api.events.WidgetLoaded;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.ItemID;
-import net.runelite.api.gameval.NpcID;
 import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.client.eventbus.Subscribe;
-import net.runelite.client.events.NpcLootReceived;
-import net.runelite.client.events.ServerNpcLoot;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.game.ItemStack;
-import net.runelite.client.plugins.loottracker.LootReceived;
 import net.runelite.client.util.Filepath;
 import net.runelite.client.util.Text;
 import net.runelite.http.api.loottracker.LootRecordType;
@@ -85,7 +79,6 @@ public class WrappedTrackerService
 	private static final long FLUSH_JITTER_SECONDS = 300L;
 	private static final long LOGOUT_FLUSH_COOLDOWN_MS = 5 * 60_000L;
 	private static final long LOCAL_PERSIST_INTERVAL_MS = 5 * 60_000L;
-	private static final long DIRECT_LOOT_DEDUPE_MS = 2_000L;
 	private static final int MAX_MAP_KEYS = 100;
 	private static final int MAX_TOP_DROPS = 10;
 	private static final int MAX_PENDING_BATCHES = 24;
@@ -113,7 +106,6 @@ public class WrappedTrackerService
 	private final Filepath wrappedDir;
 
 	private final Object stateLock = new Object();
-	private final List<DirectLootEntry> directLoot = new ArrayList<>();
 	private final Map<Integer, GeSlotSnapshot> geSlots = new HashMap<>();
 
 	private ScheduledFuture<?> flushTask;
@@ -270,7 +262,6 @@ public class WrappedTrackerService
 
 		loggedInTicks++;
 		long now = System.currentTimeMillis();
-		pruneDirectLoot(now);
 		settleDeathFeeTick();
 
 		// Track last attacker & interacted NPC for death/slayer attribution.
@@ -472,37 +463,11 @@ public class WrappedTrackerService
 		}
 	}
 
-	@Subscribe(priority = 90)
-	public void onServerNpcLoot(ServerNpcLoot event)
+	/** Called by LootEventListener, the plugin's only loot listener, once per kill, chest, or raid. */
+	public void recordLoot(String sourceName, Collection<ItemStack> items, LootRecordType type)
 	{
 		if (!isTrackingActive()) return;
-		NPCComposition comp = event.getComposition();
-		if (comp == null || comp.getId() != NpcID.YAMA) return;
-		String source = cleanName(comp.getName());
-		recordDirectLoot(source, event.getItems());
-		recordLootAndKill(source, event.getItems(), true, false);
-	}
-
-	@Subscribe(priority = 90)
-	public void onNpcLootReceived(NpcLootReceived event)
-	{
-		if (!isTrackingActive()) return;
-		NPC npc = event.getNpc();
-		String source = npc == null ? "Unknown" : cleanName(npc.getName());
-		recordDirectLoot(source, event.getItems());
-		recordLootAndKill(source, event.getItems(), true, false);
-	}
-
-	@Subscribe
-	public void onLootReceived(LootReceived event)
-	{
-		if (!isTrackingActive()) return;
-		if (event.getType() == LootRecordType.PLAYER) return;
-		String source = cleanName(event.getName());
-		if (consumeDirectLoot(source, event.getItems())) return;
-		boolean isNpc = event.getType() == LootRecordType.NPC;
-		boolean isEvent = event.getType() == LootRecordType.EVENT;
-		recordLootAndKill(source, event.getItems(), isNpc, isEvent);
+		recordLootAndKill(cleanName(sourceName), items, type == LootRecordType.NPC, type == LootRecordType.EVENT);
 	}
 
 	private void recordLootAndKill(String source, Collection<ItemStack> items, boolean countKill, boolean isEvent)
@@ -1099,7 +1064,6 @@ public class WrappedTrackerService
 		deathPaymentAge = 0;
 		deathPaymentConfirmed = false;
 		geSlots.clear();
-		directLoot.clear();
 	}
 
 	private boolean isTrackingActive()
@@ -1241,51 +1205,6 @@ public class WrappedTrackerService
 		}
 	}
 
-	private void recordDirectLoot(String source, Collection<ItemStack> stacks)
-	{
-		Map<Integer, Integer> quantities = itemQuantities(stacks);
-		if (quantities.isEmpty()) return;
-		long now = System.currentTimeMillis();
-		pruneDirectLoot(now);
-		directLoot.add(new DirectLootEntry(source.toLowerCase(Locale.ROOT), quantities, now));
-	}
-
-	private boolean consumeDirectLoot(String source, Collection<ItemStack> stacks)
-	{
-		long now = System.currentTimeMillis();
-		pruneDirectLoot(now);
-		if (directLoot.isEmpty()) return false;
-		String key = source.toLowerCase(Locale.ROOT);
-		Map<Integer, Integer> quantities = itemQuantities(stacks);
-		for (Iterator<DirectLootEntry> it = directLoot.iterator(); it.hasNext();)
-		{
-			DirectLootEntry entry = it.next();
-			if (entry.source.equals(key) && entry.quantities.equals(quantities))
-			{
-				it.remove();
-				return true;
-			}
-		}
-		return false;
-	}
-
-	private void pruneDirectLoot(long now)
-	{
-		directLoot.removeIf(entry -> now - entry.observedAt > DIRECT_LOOT_DEDUPE_MS);
-	}
-
-	private static Map<Integer, Integer> itemQuantities(Collection<ItemStack> stacks)
-	{
-		Map<Integer, Integer> map = new HashMap<>();
-		if (stacks == null) return map;
-		for (ItemStack s : stacks)
-		{
-			if (s == null || s.getQuantity() <= 0) continue;
-			map.merge(s.getId(), s.getQuantity(), Integer::sum);
-		}
-		return map;
-	}
-
 	private static void incrementMap(Map<String, Long> map, String key, long delta)
 	{
 		if (key == null || key.isBlank() || delta <= 0L) return;
@@ -1347,20 +1266,6 @@ public class WrappedTrackerService
 	{
 		if (b.bank == null) b.bank = new WrappedModels.BankDelta();
 		return b.bank;
-	}
-
-	private static final class DirectLootEntry
-	{
-		final String source;
-		final Map<Integer, Integer> quantities;
-		final long observedAt;
-
-		DirectLootEntry(String source, Map<Integer, Integer> quantities, long observedAt)
-		{
-			this.source = source;
-			this.quantities = quantities;
-			this.observedAt = observedAt;
-		}
 	}
 
 	private static final class GeSlotSnapshot

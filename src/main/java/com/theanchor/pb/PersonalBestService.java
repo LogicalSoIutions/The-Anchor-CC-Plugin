@@ -354,7 +354,8 @@ public class PersonalBestService
 
 	static String recordKey(AnchorModels.PbRecord record)
 	{
-		return record.activity + '|' + record.variant + '|' + record.teamSize + '|' + record.recordType + '|' + record.value;
+		// RuneLite saves lowercase boss names while scoreboards show them capitalized.
+		return record.activity.toLowerCase(Locale.ROOT) + '|' + record.variant + '|' + record.teamSize + '|' + record.recordType + '|' + record.value;
 	}
 
 	static AnchorModels.PbRecord fromKey(String key, double seconds)

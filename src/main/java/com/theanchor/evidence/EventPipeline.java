@@ -430,8 +430,10 @@ public class EventPipeline
 	private boolean diaryEligible(EvidenceStore.Record record)
 	{
 		if (!"diary".equals(eventType(record)) || diaryContract.isEligible(record.metadata.details)) return true;
+		// Still loading: leave the record as it is so the retry after loading can send it.
+		if (!diaryContract.isLoaded()) return false;
 		record.status = record.submissionId == null ? AnchorModels.EventStatus.FAILED : AnchorModels.EventStatus.DRAFT;
-		record.error = "Diary result does not meet the current requirements, or the diary contract is unavailable";
+		record.error = "Diary result does not meet the current requirements";
 		persist(record);
 		return false;
 	}

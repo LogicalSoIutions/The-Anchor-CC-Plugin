@@ -14,15 +14,22 @@ public class PvmDiaryContractService
 	@Inject private AnchorApiClient api;
 	private volatile AnchorModels.PvmDiaryContract contract;
 
-	public void refresh()
+	public boolean isLoaded() { return contract != null; }
+
+	public void refresh() { refresh(() -> { }); }
+
+	/** Runs onLoaded once a contract arrives. A failed refresh keeps the last one; the server still checks every upload. */
+	public void refresh(Runnable onLoaded)
 	{
 		api.getPvmDiaryContract(result ->
 		{
 			if (result.isSuccessful() && result.value != null && result.value.catalogueVersion != null)
+			{
 				contract = result.value;
+				onLoaded.run();
+			}
 			else
 			{
-				contract = null;
 				log.warn("Could not refresh PvM Diary contract: HTTP {}, {}", result.statusCode, result.error);
 			}
 		});
