@@ -101,6 +101,7 @@ public class AnchorDataService
 	private volatile String message = "Log in to load your Anchor profile";
 	private volatile String requestedPlayerName;
 	private volatile boolean currentPlayerClanMember;
+	private volatile boolean profileUnavailable;
 
 	public void addListener(Runnable listener) { listeners.add(listener); }
 	public void removeListener(Runnable listener) { listeners.remove(listener); }
@@ -137,11 +138,14 @@ public class AnchorDataService
 	public Connection connection() { return connection; }
 	public String message() { return message; }
 	public boolean isCurrentPlayerClanMember() { return currentPlayerClanMember; }
+	/** The last profile request failed for a temporary reason, such as a website restart. */
+	public boolean isProfileUnavailable() { return profileUnavailable; }
 
 	public void loggedOut()
 	{
 		requestedPlayerName = null;
 		currentPlayerClanMember = false;
+		profileUnavailable = false;
 		profile = null;
 		pvmDiaryStatus = null;
 		profileImage = null;
@@ -167,6 +171,7 @@ public class AnchorDataService
 			// An account switch can complete before the previous profile request. Never
 			// let that stale response activate the plugin for the newly logged-in RSN.
 			if (!samePlayer(requestedPlayerName, requestedName)) return;
+			profileUnavailable = result.isRetryable();
 			if (result.isSuccessful() && result.value != null)
 			{
 				profile = result.value;
@@ -186,6 +191,11 @@ public class AnchorDataService
 					});
 				}
 				else profile = null;
+			}
+			else if (profileUnavailable && profile != null)
+			{
+				// A temporary failure says nothing about membership. Keep the features running.
+				message = "Profile loaded";
 			}
 			else
 			{

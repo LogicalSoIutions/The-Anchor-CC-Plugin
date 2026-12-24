@@ -30,6 +30,8 @@ import org.slf4j.LoggerFactory;
 public class EventPipeline
 {
 	private static final Logger log = LoggerFactory.getLogger(EventPipeline.class);
+	/** Marks a draft whose submission failed for a temporary reason, unlike one the server rejected. */
+	static final String SUBMIT_RETRY = "Website unavailable; submission will be retried";
 	private final EventDeduplicator deduplicator = new EventDeduplicator(8_000L);
 	private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
 	private final Map<String, CompletionGroup> completionGroups = new java.util.HashMap<>();
@@ -168,7 +170,8 @@ public class EventPipeline
 			{
 				if (record.status == AnchorModels.EventStatus.PENDING || record.status == AnchorModels.EventStatus.FAILED
 					|| record.status == AnchorModels.EventStatus.UPLOADING) upload(record, true);
-				else if (record.status == AnchorModels.EventStatus.DRAFT && record.error == null && shouldAutoSubmit(record))
+				else if (record.status == AnchorModels.EventStatus.DRAFT
+					&& (record.error == null || SUBMIT_RETRY.equals(record.error)) && shouldAutoSubmit(record))
 					autoSubmit(record);
 			}
 		});
@@ -359,6 +362,7 @@ public class EventPipeline
 					eventId(record), record.submissionId, patched.statusCode, patched.error);
 				persist(record);
 				activeRequests.remove(eventId(record));
+				retrySubmit(record, patched.isRetryable());
 				return;
 			}
 			if (patched.value != null && patched.value.get("status") instanceof String
@@ -390,8 +394,19 @@ public class EventPipeline
 				}
 				persist(record);
 				activeRequests.remove(eventId(record));
+				retrySubmit(record, submitted.isRetryable());
 			});
 		});
+	}
+
+	private void retrySubmit(EvidenceStore.Record record, boolean temporaryFailure)
+	{
+		if (!temporaryFailure || !shouldAutoSubmit(record)) return;
+		record.error = SUBMIT_RETRY;
+		record.retryCount++;
+		persist(record);
+		if (record.retryCount > 5) return;
+		executor.schedule(() -> autoSubmit(record), Math.min(300, 5L << record.retryCount), TimeUnit.SECONDS);
 	}
 
 	public void refreshStatuses(String playerName)

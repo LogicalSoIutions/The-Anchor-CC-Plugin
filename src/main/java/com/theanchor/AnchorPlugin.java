@@ -79,6 +79,7 @@ public class AnchorPlugin extends Plugin
 {
 	static final long PROFILE_AND_COMPETITIONS_REFRESH_MINUTES = 15;
 	static final long PLAYER_PROGRESS_REFRESH_MINUTES = 30;
+	static final long RECOVERY_MINUTES = 1;
 
 	@Inject private Client client;
 	@Inject private ClientToolbar toolbar;
@@ -121,6 +122,7 @@ public class AnchorPlugin extends Plugin
 	private NavigationButton navigation;
 	private ScheduledFuture<?> refreshTask;
 	private ScheduledFuture<?> progressTask;
+	private ScheduledFuture<?> recoveryTask;
 	private List<Object> registered;
 	private volatile boolean featuresActive;
 	private String firstConnectionSyncedAccount;
@@ -161,6 +163,7 @@ public class AnchorPlugin extends Plugin
 			PLAYER_PROGRESS_REFRESH_MINUTES,
 			PLAYER_PROGRESS_REFRESH_MINUTES,
 			TimeUnit.MINUTES);
+		recoveryTask = executor.scheduleAtFixedRate(this::runRecovery, RECOVERY_MINUTES, RECOVERY_MINUTES, TimeUnit.MINUTES);
 	}
 
 	@Override protected void shutDown()
@@ -171,6 +174,7 @@ public class AnchorPlugin extends Plugin
 		clientThread.invokeLater(clanWorldSorter::shutDown);
 		if (refreshTask != null) { refreshTask.cancel(false); refreshTask = null; }
 		if (progressTask != null) { progressTask.cancel(false); progressTask = null; }
+		if (recoveryTask != null) { recoveryTask.cancel(false); recoveryTask = null; }
 		deactivateFeatures();
 		wrappedTracker.shutDown();
 		registered = null;
@@ -351,6 +355,17 @@ public class AnchorPlugin extends Plugin
 			data.refreshLeaderboards();
 		}
 		catch (RuntimeException e) { log.error("Unable to refresh Anchor data", e); }
+	}
+	/** Sends nothing unless an earlier request failed, so a website restart cannot leave the plugin off. */
+	private void runRecovery()
+	{
+		try
+		{
+			if (data.connection() == AnchorDataService.Connection.UNAVAILABLE) data.validate();
+			if (data.isProfileUnavailable()) refreshCurrentPlayer();
+			if (featuresActive && !diaryContract.isLoaded()) diaryContract.refresh(pipeline::retryAll);
+		}
+		catch (RuntimeException e) { log.error("Unable to reconnect to The Anchor", e); }
 	}
 	private void runScheduledProgressSync()
 	{
