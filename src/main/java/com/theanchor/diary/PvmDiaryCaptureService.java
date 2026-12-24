@@ -271,13 +271,13 @@ public class PvmDiaryCaptureService
 			return;
 		}
 		details.put("record", completion);
-		details.put("autoSubmit", completion.teamSize == 1);
+		details.put("autoSubmit", true);
 		AnchorModels.Source source = new AnchorModels.Source();
 		source.type = sourceType;
 		source.name = completion.activity;
 		String dedupeKey = details.get("activityId") + "|" + completion.durationMillis;
-		log.debug("Capturing diary completion: activityId={}, durationMillis={}, teamSize={}, autoSubmit={}",
-			details.get("activityId"), completion.durationMillis, completion.teamSize, completion.teamSize == 1);
+		log.debug("Capturing diary completion: activityId={}, durationMillis={}, teamSize={}",
+			details.get("activityId"), completion.durationMillis, completion.teamSize);
 		pipeline.capture("diary", dedupeKey, source, null, details, party);
 	}
 

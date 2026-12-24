@@ -252,8 +252,6 @@ public class EventPipeline
 		if (!config.autoSubmitEnabled() || record == null || record.metadata == null
 			|| record.metadata.context == null) return false;
 		String type = record.metadata.eventType;
-		if ("diary".equals(type) && (record.metadata.party == null
-			|| record.metadata.party.detectedPartySize != 1 || record.metadata.party.submittedPartySize != 1)) return false;
 		if ("loot".equals(type))
 		{
 			// Loot is automatic only when explicitly marked as valuable and the
