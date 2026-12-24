@@ -48,15 +48,19 @@ public class PvmDiaryContractService
 
 	java.util.Map<String, Object> detailsForWave(int wave, String sourceId)
 	{
-		if (sourceId == null || !isDoomWaveEligible(wave)) return null;
+		if (sourceId == null || !isDoomTier(wave)) return null;
 		return details("doom", "wave", Long.valueOf(wave), 1, null, "game_varp", sourceId);
 	}
 
-	/** Whether a result reaches the lowest server-defined Doom diary target. */
-	private boolean isDoomWaveEligible(int wave)
+	/**
+	 * Whether this level is itself a diary target. Every run climbs one level at a time, so each
+	 * tier is submitted once as it is reached instead of again on every deeper level.
+	 */
+	private boolean isDoomTier(int wave)
 	{
 		AnchorModels.PvmDiaryContractActivity activity = supportedActivity("doom", 1);
-		return activity != null && "wave".equals(activity.kind) && meetsTarget(activity, Long.valueOf(wave));
+		return activity != null && "wave".equals(activity.kind) && activity.tiers != null
+			&& activity.tiers.stream().anyMatch(tier -> tier != null && tier.target != null && tier.target == wave);
 	}
 
 	/** Shared gate for capture, persisted retries, and manual submission. */

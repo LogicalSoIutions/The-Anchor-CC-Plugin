@@ -6,6 +6,7 @@ package com.theanchor.events;
 
 import com.theanchor.model.AnchorModels;
 import com.theanchor.service.BossRegistry;
+import com.theanchor.service.PvmChat;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -36,9 +37,6 @@ public class PetEventListener
 	private static final Pattern UNTRADEABLE_DROP_PATTERN = Pattern.compile("^Untradeable drop:\\s*(.+?)(?:\\s+(?:\\(\\d+\\)|\\[\\d+\\]))?[.!…]*$", Pattern.CASE_INSENSITIVE);
 	private static final Pattern COLLECTION_LOG_PATTERN = Pattern.compile("New item added to your collection log:\\s*(.+)", Pattern.CASE_INSENSITIVE);
 	private static final Pattern KILL_COUNT_PATTERN = Pattern.compile("^Your (.+?) (?:kill|chest|completion) count is: [\\d,]+[.!]?$", Pattern.CASE_INSENSITIVE);
-	private static final Pattern DOOM_DELVE_DURATION_PATTERN = Pattern.compile(
-		"^Delve level:\\s*[1-9][0-9]*\\s+duration:\\s*[0-9]+(?::[0-9]{2})+(?:\\.[0-9]+)?(?=\\s|[.!]|$)",
-		Pattern.CASE_INSENSITIVE);
 	private static final Pattern CLAN_SOURCE_PATTERN = Pattern.compile("\\s+from\\s+(.+?)[.!…]*$", Pattern.CASE_INSENSITIVE);
 	private static final long BOSS_NAME_MILLIS = 5_000L;
 	private static final long UNNAMED_MILLIS = 10_000L;
@@ -123,7 +121,7 @@ public class PetEventListener
 			rememberBoss(killMatcher.group(1));
 			return;
 		}
-		if (gameMessage && DOOM_DELVE_DURATION_PATTERN.matcher(message).find())
+		if (gameMessage && PvmChat.completedDoomDelve(message) != null)
 		{
 			rememberBoss("Doom of Mokhaiotl");
 			return;

@@ -44,10 +44,6 @@ public class PvmDiaryCaptureService
 		"^Tombs of Amascut(?::\\s*(?<mode>Expert Mode|Normal Mode))?\\s+"
 			+ "total completion time:\\s*(?<time>[0-9:]+(?:\\.[0-9]+)?)(?:\\.|\\s|$)",
 		Pattern.CASE_INSENSITIVE);
-	private static final Pattern DOOM_COMPLETION = Pattern.compile(
-		"^(?:Level\\s+(?<level>[1-9][0-9]*)\\s+Complete!"
-			+ "|Delve level:\\s*(?<delve>[1-9][0-9]*)\\s+duration:\\s*[0-9:]+(?:\\.[0-9]+)?(?:\\.|\\s|$).*)$",
-		Pattern.CASE_INSENSITIVE);
 	private static final Pattern TZHAAR_KILL_COUNT = Pattern.compile(
 		"^Your (?<boss>TzKal-Zuk|TzTok-Jad) kill count is: [0-9,]+\\.?$",
 		Pattern.CASE_INSENSITIVE);
@@ -179,10 +175,9 @@ public class PvmDiaryCaptureService
 
 	private boolean matchDoom(String message)
 	{
-		Matcher matcher = DOOM_COMPLETION.matcher(message);
-		if (!matcher.matches()) return false;
-		String raw = matcher.group("level") != null ? matcher.group("level") : matcher.group("delve");
-		captureCompletedDoomDelve(Integer.parseInt(raw));
+		Integer level = PvmChat.completedDoomDelve(message);
+		if (level == null) return false;
+		captureCompletedDoomDelve(level);
 		return true;
 	}
 
