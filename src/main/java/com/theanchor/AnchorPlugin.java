@@ -298,8 +298,8 @@ public class AnchorPlugin extends Plugin
 			pipeline.retryAll();
 			pipeline.refreshStatuses(name);
 			if ("false".equals(configManager.getConfiguration("runelite", "loottrackerplugin")))
-				client.addChatMessage(ChatMessageType.CONSOLE, "The Anchor",
-					"Turn on RuneLite's Loot Tracker plugin so The Anchor can submit your loot.", "The Anchor");
+				clientThread.invokeLater(() -> client.addChatMessage(ChatMessageType.CONSOLE, "The Anchor",
+					"Turn on RuneLite's Loot Tracker plugin so The Anchor can submit your loot.", "The Anchor"));
 		}
 		syncFirstConnectionData();
 	}
