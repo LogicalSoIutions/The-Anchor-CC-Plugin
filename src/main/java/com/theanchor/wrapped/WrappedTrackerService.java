@@ -46,6 +46,9 @@ import net.runelite.api.NPC;
 import net.runelite.api.Player;
 import net.runelite.api.Skill;
 import net.runelite.api.WidgetNode;
+import net.runelite.api.WorldEntity;
+import net.runelite.api.WorldView;
+import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.ActorDeath;
 import net.runelite.api.events.AnimationChanged;
@@ -83,6 +86,8 @@ public class WrappedTrackerService
 	private static final int MAX_TOP_DROPS = 10;
 	private static final int MAX_PENDING_BATCHES = 24;
 	private static final int MAX_PLAUSIBLE_SINGLE_HIT = 200;
+	/** Regions from here up (world x of 6400 or more) are temporary space for instances. */
+	private static final int FIRST_TEMPORARY_REGION = 25_600;
 
 	private static final Pattern EAT_PATTERN = Pattern.compile("^You eat (?:the |some |a )(.+?)\\.$", Pattern.CASE_INSENSITIVE);
 	private static final Pattern DRINK_PATTERN = Pattern.compile("^You drink (?:some of your |a dose of )(.+?)\\.$", Pattern.CASE_INSENSITIVE);
@@ -306,7 +311,7 @@ public class WrappedTrackerService
 			String hourKey = Integer.toString(localNow.getHour());
 			String dowKey = Integer.toString(localNow.getDayOfWeek().getValue());
 			String dayKey = LocalDate.now().toString();
-			String regionKey = wp == null ? null : Integer.toString(wp.getRegionID());
+			String regionKey = regionKey(local, wp);
 			String worldKey = world > 0 ? Integer.toString(world) : null;
 
 			synchronized (stateLock)
@@ -420,7 +425,7 @@ public class WrappedTrackerService
 		String killer = (lastAttackerName != null && now - lastAttackerSeenMs <= 30_000L)
 			? lastAttackerName : "Unknown";
 		WorldPoint wp = local.getWorldLocation();
-		String regionKey = wp == null ? null : Integer.toString(wp.getRegionID());
+		String regionKey = regionKey(local, wp);
 		deathGravestoneActive = true;
 
 		synchronized (stateLock)
@@ -1072,6 +1077,37 @@ public class WrappedTrackerService
 			&& activeAccountHash != null
 			&& client.getGameState() == GameState.LOGGED_IN
 			&& client.getLocalPlayer() != null;
+	}
+
+	/** The real map region the player is in, or null if only a temporary instance region is known. */
+	private String regionKey(Player local, WorldPoint wp)
+	{
+		WorldView view = local.getWorldView();
+		if (wp == null || view == null) return null;
+
+		if (!view.isTopLevel())
+		{
+			// On a boat, the player's coordinates are relative to the boat's own WorldView.
+			WorldView top = client.getTopLevelWorldView();
+			LocalPoint onBoat = local.getLocalLocation();
+			if (top == null || onBoat == null) return null;
+			WorldEntity boat = top.worldEntities().byIndex(view.getId());
+			LocalPoint onMap = boat == null ? null : boat.transformToMainWorld(onBoat);
+			if (onMap == null) return null;
+			view = top;
+			wp = WorldPoint.fromLocal(top, onMap.getX(), onMap.getY(), top.getPlane());
+		}
+
+		if (view.isInstance())
+		{
+			LocalPoint point = LocalPoint.fromWorld(view, wp.getX(), wp.getY());
+			if (point == null) return null;
+			wp = WorldPoint.fromLocalInstance(client, point, wp.getPlane());
+		}
+
+		// Chunks without a template (-1) decode to an ID above the real map instead of null.
+		int region = wp.getRegionID();
+		return region < FIRST_TEMPORARY_REGION ? Integer.toString(region) : null;
 	}
 
 	private boolean isGeOpen()
