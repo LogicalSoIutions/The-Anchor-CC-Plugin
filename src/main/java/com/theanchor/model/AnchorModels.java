@@ -546,6 +546,15 @@ public final class AnchorModels
 		public PlayerIdentity reporter;
 	}
 
+	public static final class AnnouncementRequest
+	{
+		public int schemaVersion = 1;
+		public String type;
+		public String capturedAt;
+		public int world;
+		public PlayerIdentity player;
+	}
+
 	public static final class DiscordClanChatMessage
 	{
 		public String id;

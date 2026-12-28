@@ -2,6 +2,7 @@ package com.theanchor.events;
 
 import com.theanchor.evidence.EventPipeline;
 import com.theanchor.model.AnchorModels;
+import com.theanchor.service.ClanChatRelayService;
 import java.util.Collections;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -29,10 +30,12 @@ public class WeaponCreationEventListener
 	private static final int AXE = 4;
 	private static final int RING = 9;
 	private static final int STAFF = 13;
-	private static final int TRACKED_ITEMS = 17;
+	private static final int SIGIL = 17;
+	private static final int TRACKED_ITEMS = 23;
 	@Inject private Client client;
 	@Inject private ItemManager itemManager;
 	@Inject private EventPipeline pipeline;
+	@Inject private ClanChatRelayService clanChat;
 	private int[] previous = new int[TRACKED_ITEMS];
 	private int[] current = new int[TRACKED_ITEMS];
 	private boolean hasBaseline;
@@ -57,7 +60,8 @@ public class WeaponCreationEventListener
 		int halberds = hasBaseline ? createdQuantity(HALBERD, AXE, previous, current) : 0;
 		int axes = hasBaseline ? createdQuantity(AXE, RING, previous, current) : 0;
 		int rings = hasBaseline ? createdQuantity(RING, STAFF, previous, current) : 0;
-		int staves = hasBaseline ? createdQuantity(STAFF, TRACKED_ITEMS, previous, current) : 0;
+		int staves = hasBaseline ? createdQuantity(STAFF, SIGIL, previous, current) : 0;
+		int sigils = hasBaseline ? createdQuantity(SIGIL, TRACKED_ITEMS, previous, current) : 0;
 		// Swap buffers before capture; login/activation only establishes a baseline.
 		int[] spare = previous;
 		previous = current;
@@ -67,6 +71,8 @@ public class WeaponCreationEventListener
 		if (axes > 0) capture(ItemID.SOULREAPER, axes);
 		if (rings > 0) capture(ItemID.BRIMSTONE_RING, rings);
 		if (staves > 0) capture(ItemID.TWINFLAME_STAFF, staves);
+		// The five pieces come from Yama's contracts, so joining them means the last contract is done.
+		if (sigils > 0) clanChat.announceRadiantOathplate();
 	}
 
 	private static int trackedIndex(int itemId)
@@ -90,6 +96,12 @@ public class WeaponCreationEventListener
 			case ItemID.TWINFLAME_PIECE_1: return 14;
 			case ItemID.TWINFLAME_PIECE_2: return 15;
 			case ItemID.BATTLESTAFF: return 16;
+			case ItemID.PURIFYING_SIGIL: return SIGIL;
+			case ItemID.PURIFYING_SIGIL_LEFT: return 18;
+			case ItemID.PURIFYING_SIGIL_RIGHT: return 19;
+			case ItemID.PURIFYING_SIGIL_MIDDLE: return 20;
+			case ItemID.PURIFYING_SIGIL_TOP: return 21;
+			case ItemID.PURIFYING_SIGIL_BOTTOM: return 22;
 			default: return -1;
 		}
 	}

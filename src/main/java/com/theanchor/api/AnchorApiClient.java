@@ -252,6 +252,11 @@ public class AnchorApiClient
 		postJson("/api/runelite/clan-chat", request, Map.class, callback);
 	}
 
+	public void announceMilestone(AnchorModels.AnnouncementRequest request, ResultCallback<Map> callback)
+	{
+		postJson("/api/runelite/announcements", request, Map.class, callback);
+	}
+
 	public Call openClanChatStream(String lastEventId)
 	{
 		Request.Builder builder = newRequest("/api/runelite/clan-chat/stream", true)

@@ -39,6 +39,8 @@ import java.awt.image.BufferedImage;
 import java.text.NumberFormat;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -453,9 +455,12 @@ public class AnchorPanel extends PluginPanel {
 		AnchorModels.CompetitionPanels competitions = data.competitionPanels();
 		AnchorModels.Standings standings = profile == null ? null : profile.standings;
 		String playerName = profile == null || profile.member == null ? null : profile.member.name;
-		competitionsPage.add(competition("ROTM", competitions == null ? null : competitions.rotm, null,
-				standings == null ? null : standings.rotmRank, playerName, rotmExpanded));
-		competitionsPage.add(Box.createVerticalStrut(8));
+		AnchorModels.CompetitionPanel rotm = competitions == null ? null : competitions.rotm;
+		if (rotm != null && !isUpcoming(rotm) && !isFinished(rotm)) {
+			competitionsPage.add(competition("ROTM", rotm, null,
+					standings == null ? null : standings.rotmRank, playerName, rotmExpanded));
+			competitionsPage.add(Box.createVerticalStrut(8));
+		}
 		String weeklyTiming = sharedCompetitionTiming(competitions);
 		if (!weeklyTiming.isEmpty()) {
 			competitionsPage.add(weeklyTimer(weeklyTiming));
@@ -892,8 +897,7 @@ public class AnchorPanel extends PluginPanel {
 			String raidName = competition.metricLabel == null || competition.metricLabel.isBlank()
 					? competition.title : competition.metricLabel;
 			card.add(wrappedMuted(raidName));
-			if (!isUpcoming(competition))
-				card.add(muted(isFinished(competition) ? "Ended" : countdown(competition.endsAt)));
+			card.add(muted(countdown(competition.endsAt)));
 		} else {
 			int cardContentWidth = PANEL_WIDTH - 32;
 			BufferedImage scaledArtwork = scaleToWidth(image == null ? placeholderCompetition(kind) : image,
@@ -1033,6 +1037,9 @@ public class AnchorPanel extends PluginPanel {
 			AnchorModels.EventStatus displayStatus = record.status;
 			JPanel card = card();
 			card.add(submissionHeading(record, displayStatus));
+			String date = submissionDate(record.metadata.capturedAt);
+			if (date != null)
+				card.add(muted(date));
 			if (record.error != null)
 				card.add(wrappedMuted(record.error));
 			JSpinner party = new JSpinner(new SpinnerNumberModel(
@@ -1133,6 +1140,18 @@ public class AnchorPanel extends PluginPanel {
 				refresh();
 			}
 		}.execute();
+	}
+
+	/** Local date and time the evidence was captured, or null if it is missing or unreadable. */
+	private static String submissionDate(String capturedAt) {
+		if (capturedAt == null)
+			return null;
+		try {
+			return DateTimeFormatter.ofPattern("MMM d, yyyy h:mm a").withZone(ZoneId.systemDefault())
+					.format(Instant.parse(capturedAt));
+		} catch (java.time.format.DateTimeParseException e) {
+			return null;
+		}
 	}
 
 	private static String submissionCategory(EvidenceStore.Record record) {
@@ -1565,7 +1584,6 @@ public class AnchorPanel extends PluginPanel {
 				BorderFactory.createMatteBorder(0, 3, 0, 0, GOLD),
 				BorderFactory.createEmptyBorder(6, 8, 6, 8)));
 		p.setAlignmentX(Component.LEFT_ALIGNMENT);
-		p.setMaximumSize(new Dimension(PANEL_WIDTH, 42));
 		JLabel title = new JLabel("WEEKLY EVENTS");
 		title.setForeground(new Color(155, 158, 161));
 		title.setFont(AnchorTheme.font(Font.BOLD, 11f));
@@ -1574,6 +1592,14 @@ public class AnchorPanel extends PluginPanel {
 		value.setFont(AnchorTheme.font(Font.BOLD, 12f));
 		p.add(title, BorderLayout.WEST);
 		p.add(value, BorderLayout.EAST);
+		// Long countdowns do not fit beside the title, so move them to their own line.
+		if (p.getPreferredSize().width > PANEL_WIDTH - 32) {
+			p.removeAll();
+			value.setHorizontalAlignment(SwingConstants.LEFT);
+			p.add(title, BorderLayout.NORTH);
+			p.add(value, BorderLayout.CENTER);
+		}
+		p.setMaximumSize(new Dimension(PANEL_WIDTH, p.getPreferredSize().height));
 		return p;
 	}
 
@@ -1644,7 +1670,7 @@ public class AnchorPanel extends PluginPanel {
 		boolean botwFinished = competitions.botw != null && isFinished(competitions.botw);
 		boolean sotwFinished = competitions.sotw != null && isFinished(competitions.sotw);
 		if (botwFinished && sotwFinished) {
-			return "Competitions Ended";
+			return "Ended";
 		}
 		String botwEnd = competitions.botw == null ? null : competitions.botw.endsAt;
 		String sotwEnd = competitions.sotw == null ? null : competitions.sotw.endsAt;

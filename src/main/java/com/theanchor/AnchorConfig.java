@@ -130,6 +130,11 @@ public interface AnchorConfig extends Config
 		section = CLAN_CHAT_RELAY, position = 2)
 	default Color discordChatColor() { return new Color(88, 101, 242); }
 
+	@ConfigItem(keyName = "clanAnnouncements", name = "Clan announcements",
+		description = "Show clan milestone announcements, such as a member finishing Radiant Oathplate, in your clan chat",
+		section = CLAN_CHAT_RELAY, position = 3)
+	default boolean clanAnnouncements() { return true; }
+
 	@ConfigItem(keyName = "wrappedEnabled", name = "Enable Clan Wrapped",
 		description = "Collect and upload hourly rolled-up stats for your own character for Clan Wrapped",
 		section = CLAN_WRAPPED, position = 0)

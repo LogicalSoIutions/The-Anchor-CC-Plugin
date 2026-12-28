@@ -13,6 +13,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -35,6 +36,7 @@ import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
 import net.runelite.api.MessageNode;
 import net.runelite.api.Player;
+import net.runelite.api.WorldType;
 import net.runelite.api.clan.ClanMember;
 import net.runelite.api.clan.ClanSettings;
 import net.runelite.api.clan.ClanTitle;
@@ -60,6 +62,15 @@ public class ClanChatRelayService
 {
 	static final String CLAN_NAME = "The Anchor";
 	static final String DISCORD_SENDER = "Discord";
+
+	private static final String ANNOUNCEMENT_ID_PREFIX = "announcement:";
+	private static final String ANNOUNCEMENT_LABEL = new ChatMessageBuilder()
+		.append(Color.RED, "ANNOUNCEMENT:")
+		.build();
+	private static final long ANNOUNCEMENT_RETRY_SECONDS = 5L;
+	private static final Set<WorldType> UNANNOUNCED_WORLDS = Collections.unmodifiableSet(EnumSet.of(
+		WorldType.SEASONAL, WorldType.DEADMAN, WorldType.TOURNAMENT_WORLD, WorldType.BETA_WORLD,
+		WorldType.NOSAVE_MODE));
 
 	private static final int CHAT_BUILDER_SCRIPT = 84;
 	private static final int CHAT_WIDGETS_PER_LINE = 4;
@@ -142,6 +153,8 @@ public class ClanChatRelayService
 		}
 
 		String rawMessage = event.getMessage() == null ? "" : event.getMessage();
+		// Announcements came from the server, so relaying them would post them back to Discord.
+		if (announcement && rawMessage.startsWith(ANNOUNCEMENT_LABEL)) return;
 		Integer combatAchievementId = announcement ? extractCombatAchievementId(rawMessage) : null;
 		String formattedMessage = formatMessage(rawMessage, announcement);
 		if (formattedMessage.isEmpty()) return;
@@ -210,11 +223,12 @@ public class ClanChatRelayService
 
 	/**
 	 * Ensures exactly one SSE stream is open while the player is in The Anchor's clan channel
-	 * with Discord chat enabled, and closes it immediately if eligibility ends.
+	 * with Discord chat or announcements enabled, and closes it immediately if eligibility ends.
 	 */
 	public void onGameTick()
 	{
-		boolean eligible = config.clanChatRelayFromDiscord() && isAnchorClan(client.getClanSettings());
+		boolean eligible = (config.clanChatRelayFromDiscord() || config.clanAnnouncements())
+			&& isAnchorClan(client.getClanSettings());
 		if (!eligible)
 		{
 			stopStream();
@@ -478,9 +492,57 @@ public class ClanChatRelayService
 
 		clientThread.invokeLater(() ->
 		{
-			if (!isCurrentGeneration(streamGeneration) || !config.clanChatRelayFromDiscord()) return;
-			injectDiscordMessage(msg);
+			if (!isCurrentGeneration(streamGeneration)) return;
+			if (msg.id != null && msg.id.startsWith(ANNOUNCEMENT_ID_PREFIX))
+			{
+				if (config.clanAnnouncements()) injectAnnouncement(msg);
+			}
+			else if (config.clanChatRelayFromDiscord())
+			{
+				injectDiscordMessage(msg);
+			}
 		});
+	}
+
+	/** Reports the local player's finished sigil. Must be called on the client thread. */
+	public void announceRadiantOathplate()
+	{
+		Player local = client.getLocalPlayer();
+		if (local == null || local.getName() == null
+			|| !Collections.disjoint(client.getWorldType(), UNANNOUNCED_WORLDS)) return;
+
+		AnchorModels.AnnouncementRequest request = new AnchorModels.AnnouncementRequest();
+		request.type = "radiant_oathplate";
+		request.capturedAt = Instant.now().toString();
+		request.world = client.getWorld();
+		request.player = currentReporter();
+		sendAnnouncement(request, true);
+	}
+
+	private void sendAnnouncement(AnchorModels.AnnouncementRequest request, boolean retry)
+	{
+		api.announceMilestone(request, result ->
+		{
+			if (result.isSuccessful()) return;
+			if (retry && result.isRetryable())
+			{
+				executor.schedule(() -> sendAnnouncement(request, false), ANNOUNCEMENT_RETRY_SECONDS, TimeUnit.SECONDS);
+				return;
+			}
+			log.warn("Could not send the {} announcement (HTTP {}): {}", request.type, result.statusCode, result.error);
+		});
+	}
+
+	private void injectAnnouncement(AnchorModels.DiscordClanChatMessage msg)
+	{
+		String content = sanitizeChatText(msg.content);
+		if (content.isEmpty()) return;
+
+		chatMessageManager.queue(QueuedMessage.builder()
+			.type(ChatMessageType.CLAN_MESSAGE)
+			.sender(CLAN_NAME)
+			.runeLiteFormattedMessage(ANNOUNCEMENT_LABEL + " " + Text.escapeJagex(content))
+			.build());
 	}
 
 	private void injectDiscordMessage(AnchorModels.DiscordClanChatMessage msg)
