@@ -24,6 +24,7 @@ import com.theanchor.service.BingoService;
 import com.theanchor.service.ClanChatRelayService;
 import com.theanchor.service.EventAlertService;
 import com.theanchor.service.ImageCache;
+import com.theanchor.service.MotdService;
 import com.theanchor.service.PartyTracker;
 import com.theanchor.ui.AnchorPanel;
 import com.theanchor.ui.BingoEventOverlay;
@@ -34,6 +35,7 @@ import com.theanchor.ui.ClanWorldSorter;
 import com.theanchor.ui.ClanMemberNotes;
 import com.theanchor.ui.ClanChatTeamTags;
 import com.theanchor.ui.EventAlertOverlay;
+import com.theanchor.ui.MotdOverlay;
 import com.theanchor.wrapped.WrappedTrackerService;
 import java.awt.Color;
 import java.awt.Graphics2D;
@@ -60,6 +62,7 @@ import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.EventBus;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ConfigChanged;
+import net.runelite.client.input.MouseManager;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.ui.ClientToolbar;
@@ -111,6 +114,9 @@ public class AnchorPlugin extends Plugin
 	@Inject private EventAlertService eventAlerts;
 	@Inject private EventAlertOverlay eventAlertOverlay;
 	@Inject private BingoEventOverlay bingoEventOverlay;
+	@Inject private MotdService motd;
+	@Inject private MotdOverlay motdOverlay;
+	@Inject private MouseManager mouseManager;
 	@Inject private PartyTracker parties;
 	@Inject private LootEventListener loot;
 	@Inject private WeaponCreationEventListener weaponCreation;
@@ -149,6 +155,8 @@ public class AnchorPlugin extends Plugin
 		overlayManager.add(collectionLogSyncOverlay);
 		overlayManager.add(eventAlertOverlay);
 		overlayManager.add(bingoEventOverlay);
+		overlayManager.add(motdOverlay);
+		mouseManager.registerMouseListener(motdOverlay.mouse);
 		registered = Arrays.asList(parties, loot, weaponCreation, collectionLog, collectionLogSync, pets, combatTiers, pbs, diaryCapture, rewardObservations, wrappedTracker);
 		wrappedTracker.startUp();
 		data.addListener(connectionListener);
@@ -183,6 +191,9 @@ public class AnchorPlugin extends Plugin
 		overlayManager.remove(collectionLogSyncOverlay);
 		overlayManager.remove(eventAlertOverlay);
 		overlayManager.remove(bingoEventOverlay);
+		mouseManager.unregisterMouseListener(motdOverlay.mouse);
+		overlayManager.remove(motdOverlay);
+		motd.onLogout();
 		eventAlerts.resetStateForWorldHopOrLogin();
 		clanChatRelay.resetState();
 		bingo.clear();
@@ -205,6 +216,7 @@ public class AnchorPlugin extends Plugin
 		else if (event.getGameState() == GameState.LOGIN_SCREEN)
 		{
 			deactivateFeatures();
+			motd.onLogout();
 			activePlayerName = null;
 			firstConnectionSyncedAccount = null;
 			bingo.clear();
@@ -219,6 +231,7 @@ public class AnchorPlugin extends Plugin
 		if (featuresActive)
 		{
 			eventAlerts.onGameTick();
+			motd.onGameTick();
 			clanChatRelay.onGameTick();
 			clanChatTeamTags.onGameTick();
 		}
@@ -246,9 +259,10 @@ public class AnchorPlugin extends Plugin
 			case "authenticationCode": firstConnectionSyncedAccount = null; clanChatRelay.resetState(); data.validate(); updateFeatureActivation(); break;
 			case "animatedBanner": panel.refreshBanner(); break;
 			case "eventAlerts": eventAlerts.resetStateForWorldHopOrLogin(); break;
+			case "motdEnabled": motd.stop(); break;
 			case "clanChatRelayFromDiscord": clanChatRelay.resetState(); break;
 			case "eventChatOverride": clientThread.invoke(clanChatTeamTags::reset); break;
-			case "refreshProfile": if (Boolean.parseBoolean(event.getNewValue())) { refreshCurrentPlayer(); resetAction(event.getKey()); } break;
+			case "refreshProfile": if (Boolean.parseBoolean(event.getNewValue())) { data.reconnect(); refreshCurrentPlayer(); resetAction(event.getKey()); } break;
 			case "retryOutbox": if (Boolean.parseBoolean(event.getNewValue())) { if (featuresActive) pipeline.retryAll(); resetAction(event.getKey()); } break;
 			case "clearImageCache": if (Boolean.parseBoolean(event.getNewValue())) { imageCache.clear(); refreshCurrentPlayer(); resetAction(event.getKey()); } break;
 			default: break;
@@ -267,6 +281,7 @@ public class AnchorPlugin extends Plugin
 		if (name.equals(activePlayerName)) { updateFeatureActivation(); return; }
 		activePlayerName = name;
 		firstConnectionSyncedAccount = null;
+		data.reconnect();
 		data.refresh(name);
 		updateFeatureActivation();
 	}
@@ -323,6 +338,7 @@ public class AnchorPlugin extends Plugin
 		collectionLogAutoSync.shutDown();
 		firstConnectionSyncedAccount = null;
 		eventAlerts.resetStateForWorldHopOrLogin();
+		motd.stop();
 		clanChatRelay.resetState();
 		bingo.clear();
 	}
@@ -361,7 +377,7 @@ public class AnchorPlugin extends Plugin
 	{
 		try
 		{
-			if (data.connection() == AnchorDataService.Connection.UNAVAILABLE) data.validate();
+			data.retryConnection();
 			if (data.isProfileUnavailable()) refreshCurrentPlayer();
 			if (featuresActive && !diaryContract.isLoaded()) diaryContract.refresh(pipeline::retryAll);
 		}

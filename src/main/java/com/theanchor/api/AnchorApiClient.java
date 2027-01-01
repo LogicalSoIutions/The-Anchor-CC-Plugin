@@ -257,6 +257,11 @@ public class AnchorApiClient
 		postJson("/api/runelite/announcements", request, Map.class, callback);
 	}
 
+	public void getMotd(ResultCallback<AnchorModels.MotdResponse> callback)
+	{
+		get("/api/runelite/motd", true, AnchorModels.MotdResponse.class, callback);
+	}
+
 	public Call openClanChatStream(String lastEventId)
 	{
 		Request.Builder builder = newRequest("/api/runelite/clan-chat/stream", true)

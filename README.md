@@ -18,6 +18,7 @@ You can also view its [Plugin Hub listing](https://runelite.net/plugin-hub/show/
 - Click a leaderboard member for a mini profile with clan standings, Combat Achievement progress, collection-log totals, and sync timestamps. Member progress loads on demand and is cached for five minutes; returning preserves your search, sorting, and scroll position.
 - PvM Diary categories and tier requirements open inside the sidebar with back navigation.
 - Event alerts delivered to game chat with an optional in-game overlay.
+- Clan message of the day card while staff have one active, with a per-message mute for 1, 2, 3 or 5 days, or until the day of the event. Un-mute it from the side panel's **Settings** tab.
 - Animated banner is off by default. Enabling it downloads `https://the-anchor.cc/banner.gif` once into the local image cache; the static banner stays visible while loading or if the download fails. Later loads use the cached GIF. Only the static PNG is bundled with the plugin.
 - Evidence screenshots always include the player's RSN, even when chat is closed. Enable **Bingo Overlay → Screenshot only** to include active Bingo details only in captured evidence; leave it off to keep the normal in-game Bingo overlay.
 - Automatic full-client evidence capture for eligible loot, collection-log unlocks, pets, Combat Achievement tiers, and PBs.

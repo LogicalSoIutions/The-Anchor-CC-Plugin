@@ -555,6 +555,24 @@ public final class AnchorModels
 		public PlayerIdentity player;
 	}
 
+	public static final class MotdResponse
+	{
+		public int schemaVersion;
+		public String serverTime;
+		/** Null when no message is live. */
+		public Motd motd;
+	}
+
+	public static final class Motd
+	{
+		public String id;
+		public String title;
+		public String message;
+		public String startsAt;
+		public String endsAt;
+		public String eventStartsAt;
+	}
+
 	public static final class DiscordClanChatMessage
 	{
 		public String id;

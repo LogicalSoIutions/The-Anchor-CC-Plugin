@@ -98,6 +98,10 @@ public class AnchorDataService
 	private volatile long botwImageCompetitionId = Long.MIN_VALUE;
 	private volatile long sotwImageCompetitionId = Long.MIN_VALUE;
 	private volatile Connection connection = Connection.NOT_CONFIGURED;
+	/** Minutes between checks of a rejected code. The website can reject a good code by mistake. */
+	private static final int[] REJECTED_RETRY_MINUTES = {1, 2, 5, 15};
+	private int rejections;
+	private int minutesUntilRejectedRetry;
 	private volatile String message = "Log in to load your Anchor profile";
 	private volatile String requestedPlayerName;
 	private volatile boolean currentPlayerClanMember;
@@ -326,15 +330,56 @@ public class AnchorDataService
 
 	public void validate()
 	{
-		String code = config.authenticationCode() == null ? "" : config.authenticationCode().trim();
+		String code = currentCode();
+		synchronized (this) { rejections = 0; }
 		if (code.isEmpty()) { connection = Connection.NOT_CONFIGURED; notifyListeners(); return; }
 		connection = Connection.CHECKING; notifyListeners();
+		checkSession(code);
+	}
+
+	/** Checks a failed connection again now, such as on login or a manual refresh. */
+	public void reconnect()
+	{
+		if (connection == Connection.INVALID || connection == Connection.UNAVAILABLE) validate();
+	}
+
+	/** Call once a minute. Outages are retried every time; a rejected code is retried less and less often. */
+	public void retryConnection()
+	{
+		if (connection == Connection.INVALID)
+		{
+			synchronized (this) { if (--minutesUntilRejectedRetry > 0) return; }
+		}
+		else if (connection != Connection.UNAVAILABLE) return;
+		// Keep showing the failure meanwhile, so the panel does not flicker on every retry.
+		String code = currentCode();
+		if (!code.isEmpty()) checkSession(code);
+	}
+
+	private void checkSession(String code)
+	{
 		api.validateSession(result ->
 		{
-			connection = result.isSuccessful() ? Connection.CONNECTED
-				: result.statusCode == 401 || result.statusCode == 403 ? Connection.INVALID : Connection.UNAVAILABLE;
+			// A late answer about an old code must not replace the result for the new one.
+			if (!code.equals(currentCode())) return;
+			boolean rejected = result.statusCode == 401 || result.statusCode == 403;
+			synchronized (this)
+			{
+				if (rejected)
+				{
+					minutesUntilRejectedRetry = REJECTED_RETRY_MINUTES[Math.min(rejections, REJECTED_RETRY_MINUTES.length - 1)];
+					rejections++;
+				}
+				else if (result.isSuccessful()) rejections = 0;
+			}
+			connection = result.isSuccessful() ? Connection.CONNECTED : rejected ? Connection.INVALID : Connection.UNAVAILABLE;
 			notifyListeners();
 		});
+	}
+
+	private String currentCode()
+	{
+		return config.authenticationCode() == null ? "" : config.authenticationCode().trim();
 	}
 
 	private void notifyListeners() { for (Runnable listener : listeners) listener.run(); }

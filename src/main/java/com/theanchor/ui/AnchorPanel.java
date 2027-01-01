@@ -12,6 +12,7 @@ import com.theanchor.evidence.EvidenceStore;
 import com.theanchor.model.AnchorModels;
 import com.theanchor.service.AnchorDataService;
 import com.theanchor.service.ImageCache;
+import com.theanchor.service.MotdService;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
@@ -147,7 +148,7 @@ public class AnchorPanel extends PluginPanel {
 	@Inject
 	public AnchorPanel(AnchorDataService data, EvidenceStore evidence, EventPipeline pipeline,
 			AnchorConfig config, ConfigManager configManager, SpriteManager spriteManager, ItemManager itemManager,
-			ImageCache imageCache) {
+			ImageCache imageCache, MotdService motds) {
 		super(false);
 		this.data = data;
 		this.evidence = evidence;
@@ -223,7 +224,7 @@ public class AnchorPanel extends PluginPanel {
 		contentPanel.add(rankScroll, "Rank Ladder");
 		contentPanel.add(scroll(leaderboardsPage, true), "Leaderboards");
 		contentPanel.add(scroll(submissions, true), "Submissions");
-		buildSettingsPage();
+		buildSettingsPage(motds);
 		contentPanel.add(scroll(settingsPage, true), "Settings");
 		contentCards.show(contentPanel, activeTab);
 
@@ -234,7 +235,7 @@ public class AnchorPanel extends PluginPanel {
 		refresh();
 	}
 
-	private void buildSettingsPage() {
+	private void buildSettingsPage(MotdService motds) {
 		settingsPage.add(pageHeading("SETTINGS", ""));
 		JPanel actions = card();
 		actions.add(label("Profile & uploads", true));
@@ -249,7 +250,7 @@ public class AnchorPanel extends PluginPanel {
 			actions.add(Box.createVerticalStrut(6));
 		}
 		settingsPage.add(actions);
-
+		settingsPage.add(new MotdSettingsCard(motds));
 	}
 
 	private JButton configActionButton(String text, String key, boolean primary) {

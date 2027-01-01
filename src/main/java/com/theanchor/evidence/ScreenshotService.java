@@ -7,6 +7,7 @@ package com.theanchor.evidence;
 import com.theanchor.AnchorConfig;
 import com.theanchor.model.AnchorModels;
 import com.theanchor.service.BingoService;
+import com.theanchor.service.MotdService;
 import java.awt.Color;
 import java.awt.Image;
 import java.awt.Insets;
@@ -35,6 +36,7 @@ public class ScreenshotService
 	@Inject private Client client;
 	@Inject private AnchorConfig config;
 	@Inject private BingoService bingo;
+	@Inject private MotdService motd;
 	@Inject private ClientUI clientUi;
 	@Inject private ClientThread clientThread;
 	@Inject private DrawManager drawManager;
@@ -61,13 +63,18 @@ public class ScreenshotService
 		String[] capturedLines = lines;
 		Color capturedColor = color;
 		boolean hidden = hidePrivateMessages();
+		motd.beginCapture();
 		drawManager.requestNextFrameListener(frame ->
 		{
 			try
 			{
 				executor.execute(() -> callback.accept(ScreenshotOverlay.render(frame(frame), capturedLines, capturedColor)));
 			}
-			finally { restorePrivateMessages(hidden); }
+			finally
+			{
+				motd.endCapture();
+				restorePrivateMessages(hidden);
+			}
 		});
 	}
 
