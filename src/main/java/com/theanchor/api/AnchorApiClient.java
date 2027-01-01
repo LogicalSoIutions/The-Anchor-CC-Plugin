@@ -8,6 +8,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.theanchor.AnchorConfig;
 import com.theanchor.model.AnchorModels;
+import com.theanchor.seacharting.SeaChartingEvent;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URLEncoder;
@@ -43,6 +44,7 @@ public class AnchorApiClient
 	private static final Logger log = LoggerFactory.getLogger(AnchorApiClient.class);
 	public static final String PLUGIN_VERSION = loadPluginVersion();
 	private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
+	private static final String SEA_CHARTING_EVENT = "/api/runelite/sea-charting-event";
 	private final OkHttpClient http;
 	private final OkHttpClient streamHttp;
 	private final Gson gson;
@@ -161,6 +163,23 @@ public class AnchorApiClient
 	public void getBingoRules(ResultCallback<AnchorModels.BingoRules> callback)
 	{
 		get("/api/runelite/bingo/rules", true, AnchorModels.BingoRules.class, callback);
+	}
+
+	public void getSeaChartingEvent(String accountHash, ResultCallback<SeaChartingEvent.Envelope> callback)
+	{
+		get(SEA_CHARTING_EVENT + "?accountHash=" + encode(accountHash), true, SeaChartingEvent.Envelope.class, callback);
+	}
+
+	public void getSeaChartPositions(ResultCallback<SeaChartingEvent.ChartPositions> callback)
+	{
+		get(SEA_CHARTING_EVENT + "/charts", true, SeaChartingEvent.ChartPositions.class, callback);
+	}
+
+	public void sendSeaChartingReports(SeaChartingEvent.ReportRequest reports, ResultCallback<SeaChartingEvent.ReportResponse> callback)
+	{
+		String json = gson.toJson(reports);
+		execute(newRequest(SEA_CHARTING_EVENT + "/reports", true).post(RequestBody.create(JSON, json)).build(),
+			SeaChartingEvent.ReportResponse.class, callback, json);
 	}
 
 	public void uploadEvent(AnchorModels.EventEnvelope metadata, Filepath screenshot, String format,
@@ -327,17 +346,23 @@ public class AnchorApiClient
 					String path = request.url().encodedPath();
 					boolean eventUpload = "/api/runelite/events".equals(path);
 					boolean submissionAction = path.startsWith("/api/runelite/submissions/");
-					JsonObject statusBody = (eventUpload || submissionAction) && !response.isSuccessful()
+					boolean seaCharting = path.startsWith(SEA_CHARTING_EVENT);
+					JsonObject statusBody = (eventUpload || submissionAction || seaCharting) && !response.isSuccessful()
 						? jsonObject(body) : null;
-					boolean acceptedConflict = response.code() == 409 && (eventUpload
+					boolean acceptedConflict = response.code() == 409 && !seaCharting && (eventUpload
 						? statusBody != null && statusBody.has("idempotentReplay") && statusBody.has("submissionId")
 						: !submissionAction || (statusBody != null && statusBody.has("submission")));
 					if (!response.isSuccessful() && !acceptedConflict)
 					{
 						String error = statusBody != null && statusBody.has("error") && statusBody.get("error").isJsonPrimitive()
 							? statusBody.get("error").getAsString() : safeError(response.code());
+						// Sea charting refusals are told apart by their code.
+						if (seaCharting && statusBody != null && statusBody.has("code") && statusBody.get("code").isJsonPrimitive())
+							error = statusBody.get("code").getAsString();
 						journalResponse(requestId, request, startedAt, response.code(), body, error);
-						log.error("Anchor API returned HTTP {} for {} {}: {}", response.code(), request.method(),
+						// Websites without the event answer 404 on every check, which is not a fault.
+						if (seaCharting && response.code() == 404) log.debug("The website has no sea charting event support");
+						else log.error("Anchor API returned HTTP {} for {} {}: {}", response.code(), request.method(),
 							request.url().encodedPath(), responsePreview(body));
 						callback.complete(ApiResult.error(response.code(), error));
 						return;

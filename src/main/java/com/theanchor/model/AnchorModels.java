@@ -425,6 +425,22 @@ public final class AnchorModels
 		public QuestProgress quests;
 		public AchievementDiaryProgress achievementDiaries;
 		public SkillProgress skills;
+		public SeaChartingProgress seaCharting;
+	}
+
+	public static final class SeaChartingProgress
+	{
+		public int completedCount;
+		public int totalCount;
+		public List<SeaChartSnapshot> charts = new ArrayList<>();
+	}
+
+	public static final class SeaChartSnapshot
+	{
+		public String id;
+		public String type;
+		public String sea;
+		public boolean completed;
 	}
 
 	public static final class QuestProgress

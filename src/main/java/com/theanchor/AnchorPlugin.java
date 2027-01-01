@@ -19,6 +19,11 @@ import com.theanchor.events.PetEventListener;
 import com.theanchor.events.RewardObservations;
 import com.theanchor.pb.PersonalBestService;
 import com.theanchor.progress.PlayerProgressService;
+import com.theanchor.seacharting.SeaChartingEventService;
+import com.theanchor.seacharting.SeaChartingEventTracker;
+import com.theanchor.ui.SeaChartMapMarkers;
+import com.theanchor.ui.SeaChartMarkerOverlay;
+import com.theanchor.ui.SeaChartingEventOverlay;
 import com.theanchor.service.AnchorDataService;
 import com.theanchor.service.BingoService;
 import com.theanchor.service.ClanChatRelayService;
@@ -100,6 +105,11 @@ public class AnchorPlugin extends Plugin
 	@Inject private PvmDiaryCaptureService diaryCapture;
 	@Inject private PvmDiaryContractService diaryContract;
 	@Inject private PlayerProgressService progress;
+	@Inject private SeaChartingEventService seaChartingEvent;
+	@Inject private SeaChartingEventTracker seaChartingTracker;
+	@Inject private SeaChartingEventOverlay seaChartingOverlay;
+	@Inject private SeaChartMarkerOverlay seaChartMarkers;
+	@Inject private SeaChartMapMarkers seaChartMapMarkers;
 	@Inject private CollectionLogSyncService collectionLogSync;
 	@Inject private CollectionLogSyncOverlay collectionLogSyncOverlay;
 	@Inject private CollectionLogAutoSync collectionLogAutoSync;
@@ -123,6 +133,7 @@ public class AnchorPlugin extends Plugin
 	private ScheduledFuture<?> refreshTask;
 	private ScheduledFuture<?> progressTask;
 	private ScheduledFuture<?> recoveryTask;
+	private ScheduledFuture<?> seaChartingTask;
 	private List<Object> registered;
 	private volatile boolean featuresActive;
 	private String firstConnectionSyncedAccount;
@@ -143,6 +154,12 @@ public class AnchorPlugin extends Plugin
 	{
 		eventBus.register(clanWorldSorter);
 		eventBus.register(clanMemberNotes);
+		seaChartingEvent.load();
+		seaChartingTracker.startUp();
+		eventBus.register(seaChartingTracker);
+		overlayManager.add(seaChartingOverlay);
+		overlayManager.add(seaChartMarkers);
+		eventBus.register(seaChartMapMarkers);
 		overlayManager.add(clanMemberNotes);
 		clientThread.invokeLater(clanWorldSorter::refresh);
 		navigation = NavigationButton.builder().tooltip("The Anchor").icon(loadIcon()).priority(5).panel(panel).build(); toolbar.addNavigation(navigation);
@@ -163,6 +180,7 @@ public class AnchorPlugin extends Plugin
 			PLAYER_PROGRESS_REFRESH_MINUTES,
 			PLAYER_PROGRESS_REFRESH_MINUTES,
 			TimeUnit.MINUTES);
+		seaChartingTask = executor.scheduleWithFixedDelay(this::runSeaChartingEvent, 1, 1, TimeUnit.SECONDS);
 		recoveryTask = executor.scheduleAtFixedRate(this::runRecovery, RECOVERY_MINUTES, RECOVERY_MINUTES, TimeUnit.MINUTES);
 	}
 
@@ -170,6 +188,13 @@ public class AnchorPlugin extends Plugin
 	{
 		eventBus.unregister(clanWorldSorter);
 		eventBus.unregister(clanMemberNotes);
+		eventBus.unregister(seaChartingTracker);
+		seaChartingTracker.shutDown();
+		overlayManager.remove(seaChartingOverlay);
+		overlayManager.remove(seaChartMarkers);
+		eventBus.unregister(seaChartMapMarkers);
+		seaChartMapMarkers.clear();
+		if (seaChartingTask != null) { seaChartingTask.cancel(false); seaChartingTask = null; }
 		overlayManager.remove(clanMemberNotes);
 		clientThread.invokeLater(clanWorldSorter::shutDown);
 		if (refreshTask != null) { refreshTask.cancel(false); refreshTask = null; }
@@ -243,7 +268,7 @@ public class AnchorPlugin extends Plugin
 		if (!AnchorConfig.GROUP.equals(event.getGroup())) return;
 		switch (event.getKey())
 		{
-			case "authenticationCode": firstConnectionSyncedAccount = null; clanChatRelay.resetState(); data.validate(); updateFeatureActivation(); break;
+			case "authenticationCode": firstConnectionSyncedAccount = null; clanChatRelay.resetState(); data.validate(); seaChartingEvent.credentialsChanged(); updateFeatureActivation(); break;
 			case "animatedBanner": panel.refreshBanner(); break;
 			case "eventAlerts": eventAlerts.resetStateForWorldHopOrLogin(); break;
 			case "clanChatRelayFromDiscord": clanChatRelay.resetState(); break;
@@ -366,6 +391,17 @@ public class AnchorPlugin extends Plugin
 			if (featuresActive && !diaryContract.isLoaded()) diaryContract.refresh(pipeline::retryAll);
 		}
 		catch (RuntimeException e) { log.error("Unable to reconnect to The Anchor", e); }
+	}
+	private void runSeaChartingEvent()
+	{
+		try
+		{
+			AnchorDataService.Connection connection = data.connection();
+			seaChartingEvent.tick(connection != AnchorDataService.Connection.NOT_CONFIGURED
+				&& connection != AnchorDataService.Connection.INVALID);
+		}
+		// An uncaught exception would silently cancel this task for the rest of the session.
+		catch (RuntimeException e) { log.error("Unable to update the sea charting event", e); }
 	}
 	private void runScheduledProgressSync()
 	{

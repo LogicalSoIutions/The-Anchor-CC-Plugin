@@ -21,6 +21,7 @@ import net.runelite.api.Quest;
 import net.runelite.api.QuestState;
 import net.runelite.api.Skill;
 import net.runelite.api.StructComposition;
+import net.runelite.api.gameval.DBTableID;
 import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.client.callback.ClientThread;
@@ -136,6 +137,8 @@ public class PlayerProgressService
 		CA_COMPLETED_VARBITS.put("Grandmaster", VarbitID.CA_TOTAL_TASKS_COMPLETED_GRANDMASTER);
 	}
 
+	private static final int CHARTS_PER_LOOP = 30;
+
 	private final Client client;
 	private final AnchorApiClient api;
 	private final ClientThread clientThread;
@@ -225,9 +228,15 @@ public class PlayerProgressService
 					break;
 				case 4:
 					sync.request.skills = collectSkills();
+					sync.request.seaCharting = new AnchorModels.SeaChartingProgress();
 					sync.stage = 5;
 					break;
 				case 5:
+					for (int i = 0; i < CHARTS_PER_LOOP && sync.chartIndex < SeaChart.values().length; i++)
+						appendSeaChart(sync.request.seaCharting, SeaChart.values()[sync.chartIndex++]);
+					if (sync.chartIndex == SeaChart.values().length) sync.stage = 6;
+					break;
+				case 6:
 					incrementalSync = null;
 					send(sync.request);
 					return;
@@ -381,6 +390,7 @@ public class PlayerProgressService
 		private String tierName;
 		private int[] structIds;
 		private int structIndex;
+		private int chartIndex;
 	}
 
 	AnchorModels.PlayerProgressRequest collect()
@@ -395,6 +405,8 @@ public class PlayerProgressService
 		request.quests = collectQuests();
 		request.achievementDiaries = collectAchievementDiaries();
 		request.skills = collectSkills();
+		request.seaCharting = new AnchorModels.SeaChartingProgress();
+		for (SeaChart chart : SeaChart.values()) appendSeaChart(request.seaCharting, chart);
 		return request;
 	}
 
@@ -531,6 +543,33 @@ public class PlayerProgressService
 			result.totalExperience += snapshot.experience;
 		}
 		return result;
+	}
+
+	private void appendSeaChart(AnchorModels.SeaChartingProgress result, SeaChart chart)
+	{
+		AnchorModels.SeaChartSnapshot snapshot = new AnchorModels.SeaChartSnapshot();
+		snapshot.id = chart.name();
+		snapshot.type = chart.type;
+		snapshot.sea = seaName(chart);
+		snapshot.completed = client.getVarbitValue(chart.varbit) > 0;
+		result.charts.add(snapshot);
+		result.totalCount++;
+		if (snapshot.completed) result.completedCount++;
+	}
+
+	private String seaName(SeaChart chart)
+	{
+		// The log files bonus charts under groups such as "Bonus Currents"; their real sea is the secondary one.
+		String actual = seaName(chart, DBTableID.SailingChartingCore.COL_SAILING_SEA_SECONDARY);
+		return actual != null ? actual : seaName(chart, DBTableID.SailingChartingCore.COL_SAILING_SEA);
+	}
+
+	private String seaName(SeaChart chart, int column)
+	{
+		Object[] sea = client.getDBTableField(chart.row, column, 0);
+		if (sea == null || sea.length == 0 || !(sea[0] instanceof Integer)) return null;
+		Object[] name = client.getDBTableField((Integer) sea[0], DBTableID.SailingSea.COL_NAME, 0);
+		return name == null || name.length == 0 || !(name[0] instanceof String) ? null : (String) name[0];
 	}
 
 	private String currentTier(int points)

@@ -23,7 +23,7 @@ public interface AnchorConfig extends Config
 	@ConfigSection(name = "Event Alerts", description = "Clan event announcements", position = 3)
 	String EVENT_ALERTS = "eventAlerts";
 
-	@ConfigSection(name = "Bingo Overlay", description = "Active bingo event overlay", position = 4)
+	@ConfigSection(name = "Event Overlay", description = "Overlay for active bingo and sea charting events", position = 4)
 	String BINGO_OVERLAY = "bingoOverlay";
 
 	@ConfigSection(name = "Clan Chat Relay", description = "Two-way clan chat bridge between OSRS and The Anchor Discord", position = 5)
@@ -100,13 +100,13 @@ public interface AnchorConfig extends Config
 		section = EVENT_ALERTS, position = 6)
 	default boolean eventChatOverride() { return true; }
 
-	@ConfigItem(keyName = "bingoOverlayEnabled", name = "Bingo Overlay",
-		description = "Show the active bingo event overlay",
+	@ConfigItem(keyName = "bingoOverlayEnabled", name = "Event Overlay",
+		description = "Show the overlay for active bingo and sea charting events. During a sea charting event, charts you finish are shared with the clan, with your character name and the time",
 		section = BINGO_OVERLAY, position = 0)
 	default boolean bingoOverlayEnabled() { return true; }
 
 	@ConfigItem(keyName = "bingoOverlayScreenshotOnly", name = "Screenshot only",
-		description = "Show the enabled Bingo overlay only in captured evidence screenshots",
+		description = "Show the Bingo overlay only in captured evidence screenshots. Does not affect sea charting events",
 		section = BINGO_OVERLAY, position = 2)
 	default boolean bingoOverlayScreenshotOnly() { return false; }
 
@@ -114,6 +114,16 @@ public interface AnchorConfig extends Config
 		description = "Choose the text color used by the active event overlay",
 		section = BINGO_OVERLAY, position = 1)
 	default Color bingoOverlayTextColor() { return Color.WHITE; }
+
+	@ConfigItem(keyName = "seaChartMarkers", name = "Sea chart markers",
+		description = "During a sea charting event, mark nearby charting spots. Green: the clan needs it. Orange: the clan needs it, but you have already done it, so a clanmate must. Grey: the clan has it. Red: the drink teleports you",
+		section = BINGO_OVERLAY, position = 3)
+	default boolean seaChartMarkers() { return true; }
+
+	@ConfigItem(keyName = "seaChartMapMarkers", name = "Sea charts on world map",
+		description = "During a sea charting event, show the charts the clan still needs on the world map. Green: you can do it. Orange: you have already done it, so a clanmate must. Also shows on the Reimagined World Map plugin",
+		section = BINGO_OVERLAY, position = 4)
+	default boolean seaChartMapMarkers() { return false; }
 
 	@ConfigItem(keyName = "clanChatRelayToDiscord", name = "Relay clan chat to Discord",
 		description = "Send The Anchor clan chat messages and broadcasts to The Anchor server for Discord relay",
