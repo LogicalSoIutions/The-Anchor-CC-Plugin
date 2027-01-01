@@ -100,6 +100,11 @@ public interface AnchorConfig extends Config
 		section = EVENT_ALERTS, position = 6)
 	default boolean eventChatOverride() { return true; }
 
+	@ConfigItem(keyName = "motdEnabled", name = "Message of the Day",
+		description = "Show the clan's message of the day in game while one is active",
+		section = EVENT_ALERTS, position = 7)
+	default boolean motdEnabled() { return true; }
+
 	@ConfigItem(keyName = "bingoOverlayEnabled", name = "Bingo Overlay",
 		description = "Show the active bingo event overlay",
 		section = BINGO_OVERLAY, position = 0)
