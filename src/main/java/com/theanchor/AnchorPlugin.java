@@ -248,7 +248,7 @@ public class AnchorPlugin extends Plugin
 			case "eventAlerts": eventAlerts.resetStateForWorldHopOrLogin(); break;
 			case "clanChatRelayFromDiscord": clanChatRelay.resetState(); break;
 			case "eventChatOverride": clientThread.invoke(clanChatTeamTags::reset); break;
-			case "refreshProfile": if (Boolean.parseBoolean(event.getNewValue())) { refreshCurrentPlayer(); resetAction(event.getKey()); } break;
+			case "refreshProfile": if (Boolean.parseBoolean(event.getNewValue())) { data.reconnect(); refreshCurrentPlayer(); resetAction(event.getKey()); } break;
 			case "retryOutbox": if (Boolean.parseBoolean(event.getNewValue())) { if (featuresActive) pipeline.retryAll(); resetAction(event.getKey()); } break;
 			case "clearImageCache": if (Boolean.parseBoolean(event.getNewValue())) { imageCache.clear(); refreshCurrentPlayer(); resetAction(event.getKey()); } break;
 			default: break;
@@ -267,6 +267,7 @@ public class AnchorPlugin extends Plugin
 		if (name.equals(activePlayerName)) { updateFeatureActivation(); return; }
 		activePlayerName = name;
 		firstConnectionSyncedAccount = null;
+		data.reconnect();
 		data.refresh(name);
 		updateFeatureActivation();
 	}
@@ -361,7 +362,7 @@ public class AnchorPlugin extends Plugin
 	{
 		try
 		{
-			if (data.connection() == AnchorDataService.Connection.UNAVAILABLE) data.validate();
+			data.retryConnection();
 			if (data.isProfileUnavailable()) refreshCurrentPlayer();
 			if (featuresActive && !diaryContract.isLoaded()) diaryContract.refresh(pipeline::retryAll);
 		}
