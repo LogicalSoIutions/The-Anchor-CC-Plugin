@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.inject.Inject;
@@ -30,35 +31,34 @@ import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.WidgetLoaded;
 import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.gameval.VarbitID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.callback.ClientThread;
-import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
-import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.util.Text;
 
 @Slf4j
 @Singleton
 public class PersonalBestService
 {
-	private static final String GROUP = "personalbest";
 	private static final Pattern RECORD = Pattern.compile("^Fastest (?<descriptor>.+): (?<value>-|[0-9:]+(?:\\.[0-9]+)?)$");
 	private static final Pattern TEAM = Pattern.compile("(\\d+)\\+? player", Pattern.CASE_INSENSITIVE);
 	private static final Pattern ARCHIVE_COMPLETION = Pattern.compile(
-		"^(?:The )?Fractured Archive: Total completion time: (?<time>[0-9:]+(?:\\.[0-9]+)?)"
-			+ "(?: \\(new personal best\\)|\\. Personal best: (?<best>[0-9:]+(?:\\.[0-9]+)?))\\.?$",
+		"^(?:The )?Fractured Archive: Total completion time: (?<time>[0-9:]+(?:\\.[0-9]+)?) \\(new personal best\\)\\.?$",
 		Pattern.CASE_INSENSITIVE);
-	private static final Pattern TZHAAR_KILL_COUNT = Pattern.compile(
-		"^Your (?<boss>TzTok-Jad|TzKal-Zuk) kill count is: [0-9,]+\\.?$",
-		Pattern.CASE_INSENSITIVE);
-	private static final Pattern NEW_PB_DURATION = Pattern.compile(
-		"^(?:(?<activity>Corrupted challenge|Colosseum) )?Duration:?\\s*(?<time>[0-9:]+(?:\\.[0-9]+)?)\\.?\\s*\\(new personal best\\)\\.?$",
-		Pattern.CASE_INSENSITIVE);
-	private static final long SPECIAL_ACTIVITY_TIMEOUT_MILLIS = 15_000L;
+	private static final int[] TOB_SLOTS = {
+		VarbitID.TOB_CLIENT_P0, VarbitID.TOB_CLIENT_P1, VarbitID.TOB_CLIENT_P2, VarbitID.TOB_CLIENT_P3, VarbitID.TOB_CLIENT_P4
+	};
+	private static final int[] TOA_SLOTS = {
+		VarbitID.TOA_CLIENT_P0, VarbitID.TOA_CLIENT_P1, VarbitID.TOA_CLIENT_P2, VarbitID.TOA_CLIENT_P3,
+		VarbitID.TOA_CLIENT_P4, VarbitID.TOA_CLIENT_P5, VarbitID.TOA_CLIENT_P6, VarbitID.TOA_CLIENT_P7
+	};
+	private static final Pattern LOG_OWNER = Pattern.compile("The Exploits of (?<owner>.+)");
 	private static final Set<String> DUPLICATE_KEYS = new HashSet<>(java.util.Arrays.asList(
 		"tztok-jad", "tzkal-zuk", "sol heredit", "hueycoatl", "gauntlet", "corrupted gauntlet", "nightmare",
 		"tzhaar fight cave", "inferno", "fortis colosseum", "the gauntlet", "the corrupted gauntlet",
@@ -73,130 +73,117 @@ public class PersonalBestService
 	}
 	@Inject private Client client;
 	@Inject private ClientThread clientThread;
-	@Inject private ConfigManager configManager;
 	@Inject private AnchorApiClient api;
 	@Inject private EventPipeline pipeline;
 	@Inject private PartyTracker parties;
-	private final Map<String, Double> known = new HashMap<>();
+	/** Times from the player's own Adventure Log or announced by the game this session. */
+	private final Map<String, Double> known = new ConcurrentHashMap<>();
 	private volatile String status = "Never synced";
-	private String lastFingerprint;
+	private volatile String lastFingerprint;
 	private boolean journalLoaded;
-	private Scoreboard pendingScoreboard;
-	private String pendingSpecialActivity;
-	private long pendingSpecialActivityAt;
+	private boolean logMenuLoaded;
+	private String logOwner;
+	private final NewBestMatcher newBests = new NewBestMatcher();
 
 	public String status() { return status; }
 
 	public void onLogin()
 	{
-		pendingSpecialActivity = null;
-		hydrateKnown();
-	}
-
-	@Subscribe public void onConfigChanged(ConfigChanged event)
-	{
-		if (!GROUP.equals(event.getGroup()) || event.getNewValue() == null) return;
-		double seconds; try { seconds = Double.parseDouble(event.getNewValue()); } catch (NumberFormatException e) { return; }
-		syncImprovedBest(pbRecordFromKey(event.getKey(), seconds), seconds, true);
+		logOwner = null;
+		lastFingerprint = null;
+		known.clear();
+		clientThread.invoke(newBests::reset);
 	}
 
 	@Subscribe public void onChatMessage(ChatMessage event)
 	{
 		ChatMessageType type = event.getType();
-		if (type != ChatMessageType.GAMEMESSAGE && type != ChatMessageType.SPAM) return;
-		String message = PvmChat.normalizeCompletionMessage(event.getMessage());
-		if (syncArchiveBest(message)) return;
-
-		String activity = tzhaarActivityFromKillCount(message);
-		if (activity != null)
+		// Chambers of Xeric announces its time as a friends chat notification.
+		if (type != ChatMessageType.GAMEMESSAGE && type != ChatMessageType.SPAM
+			&& type != ChatMessageType.FRIENDSCHATNOTIFICATION) return;
+		if (syncArchiveBest(PvmChat.normalizeCompletionMessage(event.getMessage()))) return;
+		for (NewBestMatcher.NewBest best : newBests.onMessage(event.getMessage(), client.getTickCount()))
 		{
-			pendingSpecialActivity = activity;
-			pendingSpecialActivityAt = System.currentTimeMillis();
-			return;
+			String key = best.boss;
+			if (BossRegistry.isRaid(key))
+			{
+				String team = best.team != null ? best.team : raidTeam(key);
+				if (team == null)
+				{
+					log.warn("New PB for {} observed without a team size; skipping", key);
+					continue;
+				}
+				key += " " + team;
+			}
+			submitNewBest(pbRecordFromKey(key, best.seconds), best.seconds, best.text);
 		}
-
-		Matcher duration = NEW_PB_DURATION.matcher(message);
-		Double seconds = newPersonalBestDuration(duration);
-		if (seconds == null) return;
-		String pending = pendingSpecialActivity;
-		pendingSpecialActivity = null;
-		String named = duration.group("activity");
-		if ("Corrupted challenge".equalsIgnoreCase(named)) pending = "Corrupted Gauntlet";
-		else if ("Colosseum".equalsIgnoreCase(named)) pending = "Fortis Colosseum";
-		else
-		{
-			long age = System.currentTimeMillis() - pendingSpecialActivityAt;
-			if (pending == null || age < 0 || age > SPECIAL_ACTIVITY_TIMEOUT_MILLIS) return;
-		}
-		syncImprovedBest(pbRecordFromKey(pending, seconds), seconds, true);
 	}
 
-	private static String tzhaarActivityFromKillCount(String message)
+	/** Theatre of Blood and Tombs of Amascut leave the team size out of their messages. */
+	private String raidTeam(String raid)
 	{
-		Matcher matcher = TZHAAR_KILL_COUNT.matcher(message);
-		if (!matcher.matches()) return null;
-		return "TzKal-Zuk".equalsIgnoreCase(matcher.group("boss")) ? "Inferno" : "TzHaar Fight Cave";
+		int[] slots = "tombs of amascut".equals(BossRegistry.raidKey(raid)) ? TOA_SLOTS : TOB_SLOTS;
+		int size = 0;
+		for (int slot : slots) if (client.getVarbitValue(slot) > 0) size++;
+		if (size == 0) return null;
+		return size == 1 ? "solo" : size + " players";
 	}
 
 	private boolean syncArchiveBest(String message)
 	{
 		Matcher matcher = ARCHIVE_COMPLETION.matcher(message);
 		if (!matcher.matches()) return false;
+		Double seconds = parseTime(matcher.group("time"));
+		if (seconds == null) return true;
 		Integer teamSize = parties.confirmedRaidTeamSize("The Fractured Archive");
 		if (teamSize == null || teamSize < 1 || teamSize > 8)
 		{
-			log.warn("Fractured Archive completion observed without a named raid roster; skipping unscaled PB");
+			log.warn("Fractured Archive PB observed without a named raid roster; skipping unscaled PB");
 			return true;
 		}
-		boolean newBest = matcher.group("best") == null;
-		Double best = parseTime(matcher.group(newBest ? "time" : "best"));
-		if (best == null) return true;
-		// Also recover the reported PB on releases that do not populate the RuneLite profile for this raid.
-		AnchorModels.PbRecord record = pbRecordFromKey("the fractured archive " + teamSize + " players", best);
-		syncImprovedBest(record, best, newBest);
+		submitNewBest(pbRecordFromKey("the fractured archive " + teamSize + " players", seconds), seconds, List.of(message));
 		return true;
 	}
 
-	private void syncImprovedBest(AnchorModels.PbRecord record, double seconds, boolean evidence)
+	/** Sends a time the game just announced, both as a PB record and as a submission with a screenshot. */
+	private void submitNewBest(AnchorModels.PbRecord record, double seconds, List<String> gameText)
 	{
-		if (!Double.isFinite(seconds) || seconds <= 0) return;
-		String key = recordKey(record);
-		Double previous = known.get(key);
-		if (previous != null && seconds >= previous) return;
-		known.put(key, seconds);
-		sync(java.util.Collections.singletonList(record), false, evidence, previous, false);
-	}
-
-	static Double newPersonalBestDuration(String message)
-	{
-		if (message == null) return null;
-		return newPersonalBestDuration(NEW_PB_DURATION.matcher(message.trim()));
-	}
-
-	private static Double newPersonalBestDuration(Matcher matcher)
-	{
-		return matcher.matches() ? parseTime(matcher.group("time")) : null;
+		Double previous = known.put(recordKey(record), seconds);
+		sync(java.util.Collections.singletonList(record), false, gameText,
+			previous != null && previous > seconds ? previous : null, false);
 	}
 
 	@Subscribe public void onWidgetLoaded(WidgetLoaded event)
 	{
-		if (event.getGroupId() == InterfaceID.JOURNALSCROLL)
+		switch (event.getGroupId())
 		{
-			journalLoaded = true;
+			case InterfaceID.MENU:
+			case InterfaceID.MENU_NEW:
+				logMenuLoaded = true;
+				break;
+			case InterfaceID.JOURNALSCROLL:
+				journalLoaded = true;
+				break;
 		}
-		Scoreboard scoreboard = scoreboardFor(event.getGroupId()); if (scoreboard != null) pendingScoreboard = scoreboard;
+	}
+
+	@Subscribe public void onGameStateChanged(GameStateChanged event)
+	{
+		if (event.getGameState() == GameState.LOADING || event.getGameState() == GameState.HOPPING) logOwner = null;
 	}
 
 	@Subscribe public void onGameTick(GameTick event)
 	{
-		if (pendingScoreboard != null) { Scoreboard scoreboard = pendingScoreboard; pendingScoreboard = null; readScoreboard(scoreboard); }
-		if (!journalLoaded) return; journalLoaded = false;
-		Widget title = client.getWidget(InterfaceID.Journalscroll.TITLE);
-		String owner = title == null ? null : Text.removeTags(title.getText()).replaceFirst("^The Exploits of ", "").trim();
-		if (owner != null && !owner.isEmpty() && client.getLocalPlayer() != null && !owner.equalsIgnoreCase(client.getLocalPlayer().getName()) && !owner.equalsIgnoreCase("Counters"))
+		if (logMenuLoaded)
 		{
-			return;
+			logMenuLoaded = false;
+			String owner = readLogOwner(InterfaceID.MenuNew.TITLE);
+			if (owner == null) owner = readLogOwner(InterfaceID.Menu.LJ_LAYER2);
+			if (owner != null) logOwner = owner;
 		}
+		if (!journalLoaded) return; journalLoaded = false;
+		// The Counters page does not say whose log it is, so rely on the menu it was opened from.
+		if (client.getLocalPlayer() == null || !isSamePlayer(logOwner, client.getLocalPlayer().getName())) return;
 		Widget parent = client.getWidget(InterfaceID.Journalscroll.TEXTLAYER);
 		Widget[] children = collectChildren(parent);
 		if (children.length == 0) return;
@@ -218,8 +205,35 @@ public class PersonalBestService
 				return;
 			}
 			lastFingerprint = fingerprint;
-			sync(records, true, false, null, true);
+			sync(records, true, null, null, true);
 		}
+	}
+
+	/** The owner named by an Adventure Log menu title, which sits on the widget or one of its children. */
+	private String readLogOwner(int componentId)
+	{
+		Widget container = client.getWidget(componentId);
+		if (container == null) return null;
+		String owner = logOwner(container.getText());
+		if (owner != null || container.getChildren() == null) return owner;
+		for (Widget child : container.getChildren())
+		{
+			owner = child == null ? null : logOwner(child.getText());
+			if (owner != null) return owner;
+		}
+		return null;
+	}
+
+	static String logOwner(String title)
+	{
+		if (title == null) return null;
+		Matcher matcher = LOG_OWNER.matcher(Text.removeTags(title));
+		return matcher.find() ? matcher.group("owner") : null;
+	}
+
+	static boolean isSamePlayer(String owner, String player)
+	{
+		return owner != null && player != null && Text.toJagexName(owner).equalsIgnoreCase(Text.toJagexName(player));
 	}
 
 	static Widget[] collectChildren(Widget parent)
@@ -244,54 +258,7 @@ public class PersonalBestService
 		}
 	}
 
-	private void readScoreboard(Scoreboard scoreboard)
-	{
-		Widget titleWidget = client.getWidget(scoreboard.titleComponentId); Widget pbWidget = client.getWidget(scoreboard.pbComponentId);
-		String title = titleWidget == null ? "" : Text.removeTags(titleWidget.getText()); String raw = pbWidget == null ? null : Text.removeTags(pbWidget.getText()).trim();
-		Double seconds = raw == null ? null : parseTime(raw); if (!title.toLowerCase(Locale.ROOT).contains(scoreboard.boss.toLowerCase(Locale.ROOT)) || seconds == null) return;
-		String key = scoreboard.boss + (title.toLowerCase(Locale.ROOT).contains("awakened") ? " (awakened)" : "");
-		syncImprovedBest(fromKey(key, seconds), seconds, true);
-	}
-
-	private static Scoreboard scoreboardFor(int groupId)
-	{
-		switch (groupId)
-		{
-			case InterfaceID.DUKE_SUCELLUS_SCOREBOARD: return new Scoreboard("Duke Sucellus", InterfaceID.DukeSucellusScoreboard.TITLE_TEXT, InterfaceID.DukeSucellusScoreboard.PBT_CONTENT);
-			case InterfaceID.LEVIATHAN_SCOREBOARD: return new Scoreboard("Leviathan", InterfaceID.LeviathanScoreboard.TITLE_TEXT, InterfaceID.LeviathanScoreboard.PBT_CONTENT);
-			case InterfaceID.WHISPERER_SCOREBOARD: return new Scoreboard("Whisperer", InterfaceID.WhispererScoreboard.TITLE_TEXT, InterfaceID.WhispererScoreboard.PBT_CONTENT);
-			case InterfaceID.VARDORVIS_SCOREBOARD: return new Scoreboard("Vardorvis", InterfaceID.VardorvisScoreboard.TITLE_TEXT, InterfaceID.VardorvisScoreboard.PBT_CONTENT);
-			default: return null;
-		}
-	}
-
-	private static final class Scoreboard
-	{
-		final String boss; final int titleComponentId; final int pbComponentId;
-		Scoreboard(String boss, int titleComponentId, int pbComponentId) { this.boss = boss; this.titleComponentId = titleComponentId; this.pbComponentId = pbComponentId; }
-	}
-
-	public void syncAll(boolean force)
-	{
-		if (client.getGameState() != GameState.LOGGED_IN || client.getLocalPlayer() == null) { status = "Log in before syncing PBs"; return; }
-		String profile = configManager.getRSProfileKey(); if (profile == null) { status = "RuneLite profile is unavailable"; return; }
-		List<AnchorModels.PbRecord> records = new ArrayList<>();
-		for (String key : configManager.getRSProfileConfigurationKeys(GROUP, profile, ""))
-		{
-			Double seconds = configManager.getRSProfileConfiguration(GROUP, key, double.class);
-			if (seconds != null) records.add(pbRecordFromKey(key, seconds));
-		}
-		String fingerprint = fingerprint(records);
-		if (!force && fingerprint.equals(lastFingerprint)) { status = "PBs already up to date"; return; }
-		lastFingerprint = fingerprint; sync(records, true, false, null);
-	}
-
-	private void sync(List<AnchorModels.PbRecord> records, boolean bulk, boolean evidence, Double previous)
-	{
-		sync(records, bulk, evidence, previous, false);
-	}
-
-	private void sync(List<AnchorModels.PbRecord> records, boolean bulk, boolean evidence, Double previous, boolean fromAdventureLog)
+	private void sync(List<AnchorModels.PbRecord> records, boolean bulk, List<String> gameText, Double previous, boolean fromAdventureLog)
 	{
 		if ((!bulk && records.isEmpty()) || client.getLocalPlayer() == null) return;
 		if (fromAdventureLog)
@@ -303,6 +270,7 @@ public class PersonalBestService
 		status = "Syncing " + records.size() + " PB" + (records.size() == 1 ? "" : "s") + "…";
 		api.syncPbs(request, bulk, result ->
 		{
+			if (fromAdventureLog && !result.isSuccessful()) lastFingerprint = null;
 			status = result.isSuccessful() ? "PBs synced " + Instant.now() : result.error;
 			if (!result.isSuccessful()) log.error(
 				"Anchor PB sync failed: player={}, syncId={}, error={}", request.player.name, request.syncId, result.error);
@@ -317,19 +285,19 @@ public class PersonalBestService
 					}
 					else
 					{
-						message("The Anchor queued your adventure log and will retry it automatically.");
+						message("The Anchor could not sync your adventure log. Open it again to retry.");
 					}
 				});
 			}
 		});
-		if (evidence)
+		if (gameText != null)
 		{
 			AnchorModels.PbRecord record = records.get(0);
 			Map<String, Object> details = new HashMap<>();
 			details.put("record", record);
 			details.put("autoSubmit", true);
 			if (previous != null) details.put("previousDurationMillis", Math.round(previous * 1000));
-			pipeline.capture("personal_best", recordKey(record) + '|' + record.durationMillis, null, null, details, false);
+			pipeline.capturePersonalBest(recordKey(record) + '|' + record.durationMillis, details, gameText);
 		}
 	}
 
@@ -338,23 +306,9 @@ public class PersonalBestService
 		client.addChatMessage(ChatMessageType.CONSOLE, "The Anchor", text, "The Anchor");
 	}
 
-	private void hydrateKnown()
-	{
-		known.clear(); String profile = configManager.getRSProfileKey(); if (profile == null) return;
-		for (String key : configManager.getRSProfileConfigurationKeys(GROUP, profile, ""))
-		{
-			Double value = configManager.getRSProfileConfiguration(GROUP, key, double.class);
-			if (value != null)
-			{
-				AnchorModels.PbRecord record = pbRecordFromKey(key, value);
-				known.put(recordKey(record), value);
-			}
-		}
-	}
-
 	static String recordKey(AnchorModels.PbRecord record)
 	{
-		// RuneLite saves lowercase boss names while scoreboards show them capitalized.
+		// Kill messages are matched in lowercase while the Adventure Log shows names capitalized.
 		return record.activity.toLowerCase(Locale.ROOT) + '|' + record.variant + '|' + record.teamSize + '|' + record.recordType + '|' + record.value;
 	}
 
@@ -374,9 +328,9 @@ public class PersonalBestService
 	}
 
 	/**
-	 * The raw personalbest config is updated immediately when a run completes.
-	 * Unlike the Adventure Log, it uses a few internal labels, so normalize
-	 * those labels before syncing the personal-best catalogue.
+	 * The game's kill messages name a few activities differently from the
+	 * Adventure Log, so normalize those before syncing the personal-best
+	 * catalogue.
 	 */
 	static AnchorModels.PbRecord pbRecordFromKey(String key, double seconds)
 	{
@@ -485,9 +439,9 @@ public class PersonalBestService
 	}
 
 	/**
-	 * RuneLite describes ordinary single-player boss times as "solo" too. Those
-	 * profile records have no team size, so assigning {@code 1} here gives the
-	 * Adventure Log upload a different identity from the login upload.
+	 * The Adventure Log can describe ordinary single-player boss times as "solo"
+	 * too. Times from kill messages have no team size, so assigning {@code 1} here
+	 * would give the same PB two identities.
 	 */
 	private static boolean hasTeamSizeRecords(String activity)
 	{

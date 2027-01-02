@@ -168,40 +168,62 @@ public class AnchorApiClient
 	{
 		try
 		{
-			// Completion-only diary requirements explicitly require result: null.
-			String metadataJson = "diary".equals(metadata.eventType)
-				? gson.newBuilder().serializeNulls().create().toJson(metadata) : gson.toJson(metadata);
-			MultipartBody.Builder bodyBuilder = new MultipartBody.Builder().setType(MultipartBody.FORM)
-				.addFormDataPart("metadata", null, RequestBody.create(JSON, metadataJson));
-			long screenshotBytes = 0;
-			if (screenshot != null)
+			RequestBody image = screenshot == null ? null : new RequestBody()
 			{
-				screenshotBytes = screenshot.size();
-				MediaType imageType = MediaType.parse("image/" + ("jpg".equals(format) ? "jpeg" : format));
-				bodyBuilder.addFormDataPart("screenshot", screenshot.getFileName(), new RequestBody()
+				@Override public MediaType contentType() { return imageType(format); }
+				@Override public long contentLength() throws IOException { return screenshot.size(); }
+				@Override public void writeTo(okio.BufferedSink sink) throws IOException
 				{
-					@Override public MediaType contentType() { return imageType; }
-					@Override public long contentLength() throws IOException { return screenshot.size(); }
-					@Override public void writeTo(okio.BufferedSink sink) throws IOException
-					{
-						try (okio.Source source = okio.Okio.source(screenshot.openInputStream())) { sink.writeAll(source); }
-					}
-				});
-			}
-			MultipartBody body = bodyBuilder.build();
-			Map<String, Object> journalPayload = new LinkedHashMap<>();
-			journalPayload.put("metadata", metadataJson);
-			journalPayload.put("screenshotFile", screenshot == null ? null : screenshot.toString());
-			journalPayload.put("screenshotBytes", screenshotBytes);
-			journalPayload.put("format", format);
-			execute(newRequest("/api/runelite/events", true).post(body).build(), AnchorModels.EventResponse.class,
-				callback, gson.toJson(journalPayload));
+					try (okio.Source source = okio.Okio.source(screenshot.openInputStream())) { sink.writeAll(source); }
+				}
+			};
+			uploadEvent(metadata, image, screenshot == null ? null : screenshot.getFileName(),
+				screenshot == null ? null : screenshot.toString(), format, callback);
 		}
 		catch (IOException e)
 		{
 			log.error("Could not read evidence screenshot {}", screenshot, e);
 			callback.complete(ApiResult.error(0, "Could not read evidence screenshot"));
 		}
+	}
+
+	/** Uploads an event with a screenshot that exists only in memory. */
+	public void uploadEvent(AnchorModels.EventEnvelope metadata, byte[] screenshot, String format,
+		ResultCallback<AnchorModels.EventResponse> callback)
+	{
+		try
+		{
+			uploadEvent(metadata, RequestBody.create(imageType(format), screenshot), metadata.eventId + "." + format,
+				null, format, callback);
+		}
+		catch (IOException e)
+		{
+			log.error("Could not attach screenshot for event {}", metadata.eventId, e);
+			callback.complete(ApiResult.error(0, "Could not attach screenshot"));
+		}
+	}
+
+	private static MediaType imageType(String format)
+	{
+		return MediaType.parse("image/" + ("jpg".equals(format) ? "jpeg" : format));
+	}
+
+	private void uploadEvent(AnchorModels.EventEnvelope metadata, RequestBody image, String imageName, String imageFile,
+		String format, ResultCallback<AnchorModels.EventResponse> callback) throws IOException
+	{
+		// Completion-only diary requirements explicitly require result: null.
+		String metadataJson = "diary".equals(metadata.eventType)
+			? gson.newBuilder().serializeNulls().create().toJson(metadata) : gson.toJson(metadata);
+		MultipartBody.Builder bodyBuilder = new MultipartBody.Builder().setType(MultipartBody.FORM)
+			.addFormDataPart("metadata", null, RequestBody.create(JSON, metadataJson));
+		if (image != null) bodyBuilder.addFormDataPart("screenshot", imageName, image);
+		Map<String, Object> journalPayload = new LinkedHashMap<>();
+		journalPayload.put("metadata", metadataJson);
+		journalPayload.put("screenshotFile", imageFile);
+		journalPayload.put("screenshotBytes", image == null ? 0 : image.contentLength());
+		journalPayload.put("format", format);
+		execute(newRequest("/api/runelite/events", true).post(bodyBuilder.build()).build(), AnchorModels.EventResponse.class,
+			callback, gson.toJson(journalPayload));
 	}
 
 	public void syncPbs(AnchorModels.PbBulkRequest request, boolean bulk, ResultCallback<Map> callback)

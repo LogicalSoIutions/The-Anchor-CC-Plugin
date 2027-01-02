@@ -9,6 +9,8 @@ import com.theanchor.service.RulesService;
 import java.awt.image.BufferedImage;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -32,10 +34,20 @@ public class EventPipeline
 	private static final Logger log = LoggerFactory.getLogger(EventPipeline.class);
 	/** Marks a draft whose submission failed for a temporary reason, unlike one the server rejected. */
 	static final String SUBMIT_RETRY = "Website unavailable; submission will be retried";
+	private static final int MAX_MEMORY_PROOFS = 10;
 	private final EventDeduplicator deduplicator = new EventDeduplicator(8_000L);
 	private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
 	private final Map<String, CompletionGroup> completionGroups = new java.util.HashMap<>();
 	private final Set<String> activeRequests = ConcurrentHashMap.newKeySet();
+	/** PB screenshots waiting to upload. After a restart or past the limit, the PB is sent without one. */
+	private final Map<String, ScreenshotEncoder.Encoded> memoryProofs = Collections.synchronizedMap(
+		new LinkedHashMap<String, ScreenshotEncoder.Encoded>()
+		{
+			@Override protected boolean removeEldestEntry(Map.Entry<String, ScreenshotEncoder.Encoded> eldest)
+			{
+				return size() > MAX_MEMORY_PROOFS;
+			}
+		});
 	@Inject private Client client;
 	@Inject private AnchorConfig config;
 	@Inject private ScreenshotService screenshots;
@@ -68,15 +80,31 @@ public class EventPipeline
 		String account = String.valueOf(client.getAccountHash());
 		long now = System.currentTimeMillis();
 		if (!deduplicator.accept(account + '|' + type + '|' + dedupeKey, now)) return;
-		String groupId = "personal_best".equals(type) || "diary".equals(type)
+		String groupId = "diary".equals(type)
 			? completionGroup(account + '|' + client.getWorld() + '|' + dedupeKey, now) : UUID.randomUUID().toString();
 		captureObserved(type, groupId, List.of(type), source, items, details, includeParty, party, null, true, null);
 	}
 
+	/** Submits a new PB. Its screenshot goes to the server only and is never written to disk. */
+	public void capturePersonalBest(String dedupeKey, Map<String, Object> details, List<String> gameText)
+	{
+		if (client.getLocalPlayer() == null) return;
+		String account = String.valueOf(client.getAccountHash());
+		long now = System.currentTimeMillis();
+		if (!deduplicator.accept(account + "|personal_best|" + dedupeKey, now)) return;
+		captureObserved("personal_best", completionGroup(account + '|' + client.getWorld() + '|' + dedupeKey, now),
+			List.of("personal_best"), null, null, details, false, null, null, true, captureProof(gameText));
+	}
+
 	public CompletableFuture<BufferedImage> captureProof()
 	{
+		return captureProof(List.of());
+	}
+
+	private CompletableFuture<BufferedImage> captureProof(List<String> gameText)
+	{
 		CompletableFuture<BufferedImage> proof = new CompletableFuture<>();
-		screenshots.captureNextFrame(proof::complete);
+		screenshots.captureNextFrame(gameText, proof::complete);
 		return proof.completeOnTimeout(null, 5, TimeUnit.SECONDS);
 	}
 
@@ -111,8 +139,7 @@ public class EventPipeline
 		envelope.context.put("finalizeSubmission", finalizeSubmission);
 
 		boolean needsProof = !"personal_best".equals(type);
-		CompletableFuture<BufferedImage> image = needsProof ? (proof == null ? captureProof() : proof)
-			: CompletableFuture.completedFuture(null);
+		CompletableFuture<BufferedImage> image = proof == null ? captureProof() : proof;
 		image.thenAcceptAsync(frame -> saveEvidence(envelope, frame, needsProof), executor);
 	}
 
@@ -121,13 +148,18 @@ public class EventPipeline
 		try
 		{
 			EvidenceStore.Record record = null;
-			if (frame != null)
+			if (frame != null && needsProof)
 			{
 				try { record = store.save(envelope, frame); }
 				catch (java.io.IOException e) { log.error("Could not save proof for event {}", envelope.eventId, e); }
 			}
 			if (record == null)
 			{
+				if (frame != null && !needsProof)
+				{
+					try { memoryProofs.put(envelope.eventId, ScreenshotEncoder.encode(frame)); }
+					catch (java.io.IOException e) { log.error("Could not encode screenshot for event {}", envelope.eventId, e); }
+				}
 				record = store.saveMetadata(envelope);
 				if (needsProof)
 				{
@@ -221,13 +253,14 @@ public class EventPipeline
 			activeRequests.remove(eventId(record));
 			return;
 		}
-		api.uploadEvent(record.metadata, screenshot, record.format, result ->
+		AnchorApiClient.ResultCallback<AnchorModels.EventResponse> uploaded = result ->
 		{
 			if (result.isSuccessful() && result.value != null && result.value.submissionId != null)
 			{
 				record.submissionId = result.value.submissionId; record.status = parseStatus(result.value.status);
 				record.error = validationSummary(result.value.validationMessages);
 				record.retryCount = 0;
+				memoryProofs.remove(eventId(record));
 			}
 			else
 			{
@@ -247,7 +280,10 @@ public class EventPipeline
 			if (record.status == AnchorModels.EventStatus.DRAFT && shouldAutoSubmit(record)
 				&& (result.value.validationMessages == null || result.value.validationMessages.stream()
 					.noneMatch(message -> message != null && "error".equalsIgnoreCase(message.severity)))) autoSubmit(record);
-		});
+		};
+		ScreenshotEncoder.Encoded memoryProof = memoryProofs.get(eventId(record));
+		if (memoryProof != null) api.uploadEvent(record.metadata, memoryProof.bytes, memoryProof.format, uploaded);
+		else api.uploadEvent(record.metadata, screenshot, record.format, uploaded);
 	}
 
 	private boolean shouldAutoSubmit(EvidenceStore.Record record)

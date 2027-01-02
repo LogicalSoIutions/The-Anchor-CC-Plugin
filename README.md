@@ -24,7 +24,8 @@ You can also view its [Plugin Hub listing](https://runelite.net/plugin-hub/show/
 - Automatic full-client evidence capture for eligible loot, collection-log unlocks, pets, Combat Achievement tiers, and PBs.
 - Durable local outbox and editable loot-submission drafts.
 - Raid scoreboard or observed boss-interaction party estimates, including same-clan participant RSNs while excluding guest names.
-- Live and bulk personal-best sync, including Adventure Log team-size records.
+- Personal-best sync from two sources only: your own Adventure Log counters, and the game's "(new personal best)" message matched to that boss's kill count. RuneLite's saved PBs are never sent, because they can hold another boss's time. Open your Adventure Log counters once to sync existing PBs. Only PBs announced by the game create a submission.
+- PB screenshots have the game's PB message printed on them and go to the server only. They are never saved to disk, so a PB still waiting to upload when RuneLite closes is sent without its image.
 - Automatic first-connection and 30-minute sync for every Combat Achievement task and all skill levels/XP.
 - One-time collection-log prompt, then automatic full item/quantity sync when your collection log is opened and finishes loading, at most once per 24 hours per account after a successful sync. The in-log Anchor refresh button can sync anytime.
 - Permanent Discord `/connect` code authentication using an `Authorization: Bearer` header.

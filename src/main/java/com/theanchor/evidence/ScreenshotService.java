@@ -16,6 +16,9 @@ import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.function.Consumer;
 import javax.inject.Inject;
@@ -43,7 +46,8 @@ public class ScreenshotService
 	@Inject private ImageCapture imageCapture;
 	@Inject private ScheduledExecutorService executor;
 
-	public void captureNextFrame(Consumer<BufferedImage> callback)
+	/** Captures the next frame, printing {@code gameText} on it so it shows even when chat is closed. */
+	public void captureNextFrame(List<String> gameText, Consumer<BufferedImage> callback)
 	{
 		// Snapshot identity and event data on the client thread, before asynchronous capture.
 		Player player = client.getLocalPlayer();
@@ -60,7 +64,9 @@ public class ScreenshotService
 				LocalDateTime.now().format(DateTimeFormatter.ofPattern("MMM d, yyyy  h:mm a")) };
 			if (config.bingoOverlayTextColor() != null) color = config.bingoOverlayTextColor();
 		}
-		String[] capturedLines = lines;
+		List<String> labels = new ArrayList<>(Arrays.asList(lines));
+		labels.addAll(gameText);
+		String[] capturedLines = labels.toArray(new String[0]);
 		Color capturedColor = color;
 		boolean hidden = hidePrivateMessages();
 		motd.beginCapture();

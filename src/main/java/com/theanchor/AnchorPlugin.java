@@ -354,7 +354,6 @@ public class AnchorPlugin extends Plugin
 		firstConnectionSyncedAccount = account;
 		clientThread.invokeLater(progress::syncAll);
 		collectionLogSync.retryPending();
-		executor.execute(() -> pbs.syncAll(true));
 	}
 	private void refreshCurrentPlayer()
 	{
